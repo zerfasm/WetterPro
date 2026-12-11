@@ -1362,6 +1362,14 @@
                 {
                   "caption": "B · 3D-Wetterbilder + Foto-Hintergrund",
                   "value": "b"
+                },
+                {
+                  "caption": "C · Eigene Bildersammlung",
+                  "value": "c"
+                },
+                {
+                  "caption": "D · Eigene Bildersammlung + Foto-Hintergrund",
+                  "value": "d"
                 }
               ]
             },
@@ -1374,8 +1382,18 @@
           ]
         },
         {
+          "type": "ValidationTextBox",
+          "name": "IconFolder",
+          "caption": "Ordner eigene Bilder (leer = <Symcon>/media/wetterpro/icons)",
+          "width": "520px"
+        },
+        {
           "type": "Label",
-          "caption": "Nur für Bildstil B. Dateinamen: klar-tag, klar-nacht, wolkig-tag, wolkig-nacht, bedeckt, nebel, regen, gewitter, schnee (.jpg/.png/.webp, je max. ca. 300 KB). Fehlende Bilder werden übersprungen."
+          "caption": "Eigene Bilder (C/D): Dateinamen wie sunny, partlycloudy, cloudy, rain, showers, tstorms, snow, foggy, nt_clear, nt_rain … oder Weather-Channel-Nummern 0–47. Fehlt ein Bild, wird das 3D-Bild verwendet."
+        },
+        {
+          "type": "Label",
+          "caption": "Foto-Hintergrund (B/D). Dateinamen: klar-tag, klar-nacht, wolkig-tag, wolkig-nacht, bedeckt, nebel, regen, gewitter, schnee (.jpg/.png/.webp, je max. ca. 300 KB). Fehlende Bilder werden übersprungen."
         }
       ]
     },

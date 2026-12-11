@@ -84,6 +84,7 @@ class WetterPro extends IPSModule
         $this->RegisterPropertyString('Theme', 'dark');
         $this->RegisterPropertyString('ImageStyle', 'a'); // a = 3D-Bilder, b = 3D-Bilder + Foto-Hintergrund
         $this->RegisterPropertyString('PhotoFolder', '');
+        $this->RegisterPropertyString('IconFolder', '');
 
         $this->RegisterPropertyBoolean('Warnings', true);
         $this->RegisterPropertyString('WarnCellID', '');
@@ -2645,6 +2646,12 @@ class WetterPro extends IPSModule
 
     private function Icon(int $code, bool $day = true, int $size = 48): string
     {
+        if (in_array($this->ReadPropertyString('ImageStyle'), ['c', 'd'])) {
+            $own = $this->CustomIcon($code, $day, $size);
+            if ($own !== '') {
+                return $own;
+            }
+        }
         $svg = $this->IconSetSvg('fluent3d', $code, $day, $size);
         if ($svg !== '') {
             return $svg;
@@ -2816,10 +2823,74 @@ class WetterPro extends IPSModule
         return '<img class="wpi" src="data:image/svg+xml;base64,' . $this->iconCache[$key] . '" width="' . $big . '" height="' . $big . '" style="margin:-' . $m . 'px" alt="' . htmlspecialchars($this->CodeText($code)) . '">';
     }
 
+    /**
+     * Eigene Bildersammlung aus einem Ordner. Erkennt die üblichen Dateinamen
+     * (z. B. sunny, partlycloudy, nt_rain oder die Nummern 0–47 der Weather-Channel-Symbole).
+     */
+    private function CustomIcon(int $code, bool $day, int $size): string
+    {
+        $dir = rtrim($this->ReadPropertyString('IconFolder'), '/\\');
+        if ($dir === '') {
+            $dir = rtrim(IPS_GetKernelDir(), '/\\') . DIRECTORY_SEPARATOR . 'media' . DIRECTORY_SEPARATOR . 'wetterpro' . DIRECTORY_SEPARATOR . 'icons';
+        }
+        if ($code == 0) {
+            $c = $day ? ['clear', 'sunny', '32', '36'] : ['nt_clear', '31', 'clear_night', 'clear'];
+        } elseif ($code == 1) {
+            $c = $day ? ['34', 'mostly_sunny', 'partlycloudy', 'partly_cloudy'] : ['33', 'nt_partlycloudy', 'nt_clear'];
+        } elseif ($code == 2) {
+            $c = $day ? ['partlycloudy', 'partly_cloudy', '30', 'mostlycloudy'] : ['nt_partlycloudy', '29', '27'];
+        } elseif ($code == 3) {
+            $c = ['cloudy', '26', 'mostly_cloudy', 'mostlycloudy'];
+        } elseif ($code == 45 || $code == 48) {
+            $c = $day ? ['foggy', 'fog', '20', 'mist'] : ['nt_fog', 'foggy', 'fog', '20'];
+        } elseif ($code >= 51 && $code <= 55) {
+            $c = $day ? ['11', 'showers', 'chance_of_rain', 'rain'] : ['nt_showers', '45', 'showers', 'rain'];
+        } elseif ($code == 56 || $code == 57 || $code == 66 || $code == 67) {
+            $c = ['10', '8', 'icy', 'sleet', 'rain'];
+        } elseif ($code == 68) {
+            $c = ['5', '18', 'sleet', 'snow'];
+        } elseif ($code >= 61 && $code <= 65) {
+            $c = $day ? ($code == 65 ? ['12', 'rain'] : ['rain', '12']) : ['nt_rain', 'rain', '12'];
+        } elseif ($code == 71 || $code == 73) {
+            $c = ['14', '16', 'snow', 'flurries'];
+        } elseif ($code == 75) {
+            $c = ['41', '42', '16', 'snow'];
+        } elseif ($code == 77) {
+            $c = ['13', 'flurries', 'snow'];
+        } elseif ($code >= 80 && $code <= 82) {
+            $c = $day ? ['showers', 'chance_of_rain', 'rain'] : ['nt_showers', '45', 'showers'];
+        } elseif ($code == 85 || $code == 86) {
+            $c = $day ? ['chance_of_snow', 'snow', '14'] : ['46', 'snow', '14'];
+        } elseif ($code == 89) {
+            $c = ['17', '35', 'sleet', 'icy'];
+        } elseif ($code >= 95) {
+            $c = $day ? ($code >= 96 ? ['3', '4', 'tstorms', 'thunderstorm'] : ['tstorms', 'thunderstorm', '4', 'chance_of_tstorm'])
+                : ['nt_tstorms', 'nt_thunderstorm', '47', 'tstorms', 'thunderstorm'];
+        } else {
+            $c = ['cloudy', '26'];
+        }
+        foreach ($c as $name) {
+            foreach (['png' => 'png', 'gif' => 'gif', 'webp' => 'webp', 'svg' => 'svg+xml', 'jpg' => 'jpeg'] as $ext => $mime) {
+                $f = $dir . DIRECTORY_SEPARATOR . $name . '.' . $ext;
+                if (is_file($f)) {
+                    $key = 'own:' . $f . filemtime($f);
+                    if (!isset($this->iconCache[$key])) {
+                        $this->iconCache[$key] = 'data:image/' . $mime . ';base64,' . base64_encode(file_get_contents($f));
+                    }
+                    $big = (int) round($size * 1.3);
+                    $m = (int) round(($big - $size) / 2);
+                    return '<img class="wpi" src="' . $this->iconCache[$key] . '" width="' . $big . '" height="' . $big . '" style="object-fit:contain;margin:-' . $m . 'px" alt="'
+                        . htmlspecialchars($this->CodeText($code)) . '">';
+                }
+            }
+        }
+        return '';
+    }
+
     /** Foto je Wetterlage aus dem eingestellten Ordner (Dateiname = Wetterlage, jpg/png/webp) */
     private function PhotoFor(int $code, bool $day): string
     {
-        if ($this->ReadPropertyString('ImageStyle') != 'b') {
+        if (!in_array($this->ReadPropertyString('ImageStyle'), ['b', 'd'])) {
             return '';
         }
         $dir = rtrim($this->ReadPropertyString('PhotoFolder'), '/\\');

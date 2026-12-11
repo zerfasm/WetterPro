@@ -16,6 +16,7 @@ Wetter Pro führt die Daten deiner eigenen Wetterstation mit Profi-Wetterdaten f
 * **Datenquelle je Wert** (Temperatur, Feuchte, Druck, Wind, Regen, Strahlung, UV, Wetterzustand): Für jeden Wert legst du eine Quelle und eine Ausweichquelle fest. Dazu kommen eine Plausibilitätsprüfung und die Erkennung veralteter Stationsdaten.
 * **Kachel-Hintergrund hell, dunkel oder automatisch** (hell am Tag, dunkel nachts), umschaltbar direkt in der Kachel
 * **Bildstil A:** 3D-Wetterbilder (Microsoft Fluent 3D)
+* **Bildstil C/D: eigene Bildersammlung**, auf Wunsch mit Foto-Hintergrund. Lege die Bilder in `<Symcon>/media/wetterpro/icons` oder einen eigenen Ordner. Erkannt werden die üblichen Dateinamen (sunny, clear, partlycloudy, cloudy, rain, showers, tstorms, snow, foggy, nt_clear, nt_rain …) und die Weather-Channel-Nummern 0–47. Fehlt ein Bild, wird das 3D-Bild verwendet.
 * **Bildstil B:** 3D-Wetterbilder plus Foto-Hintergrund je Wetterlage in der Aktuell-Karte. Die Fotos kommen aus einem Ordner, standardmäßig `<Symcon>/media/wetterpro`. Benenne sie `klar-tag`, `klar-nacht`, `wolkig-tag`, `wolkig-nacht`, `bedeckt`, `nebel`, `regen`, `gewitter` und `schnee` (.jpg, .png oder .webp, je ca. 300 KB). Nutze nur eigene Fotos oder Fotos mit passender Lizenz, z. B. von Pexels.
 * **Vorhersage** für 1–16 Tage mit Piktogrammen. In der Kachel lässt sich die Zahl der Tage umschalten.
 * **DWD-Unwetterwarnungen:** amtlich, mit Warnstufe und Benachrichtigung per Visualisierung, E-Mail oder Skript.
