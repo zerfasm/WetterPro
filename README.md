@@ -1,0 +1,114 @@
+# Wetter Pro – Wettermodul für IP-Symcon
+
+Wetter Pro führt die Daten deiner eigenen Wetterstation mit Profi-Wetterdaten für deinen Standort zusammen. Es zeigt alles in einer Kachel mit Piktogrammen. Zusätzlich legt es Variablen und Auslöser für die Hausautomation an.
+
+## Funktionen
+
+* **Eigene Wetterstation** auf drei Wegen:
+  * vorhandene Variablen zuordnen (z. B. HomeMatic, Ecowitt-Modul, KNX)
+  * WebHook für Ecowitt/Froggit oder das Wunderground-Protokoll
+  * Weather Underground PWS (mit API-Key)
+* **Netatmo:** eigene Netatmo-Station (OAuth) oder der Median der öffentlichen Netatmo-Stationen im Umkreis
+* **Profi-Daten**, kostenlos und ohne Key:
+  * Open-Meteo (DWD ICON, ECMWF u. a.)
+  * Bright Sky (DWD Open Data: Messstationen, MOSMIX, Warnungen, Radar)
+* **Optional mit API-Key** (alle mit kostenlosem Kontingent): meteoblue, OpenWeatherMap, Tomorrow.io, Visual Crossing, Pirate Weather. Jeder Dienst ist als Vorhersageanbieter und als Quelle je Wert wählbar.
+* **Datenquelle je Wert** (Temperatur, Feuchte, Druck, Wind, Regen, Strahlung, UV, Wetterzustand): Für jeden Wert legst du eine Quelle und eine Ausweichquelle fest. Dazu kommen eine Plausibilitätsprüfung und die Erkennung veralteter Stationsdaten.
+* **Kachel-Hintergrund hell, dunkel oder automatisch** (hell am Tag, dunkel nachts), umschaltbar direkt in der Kachel
+* **Bildstil A:** 3D-Wetterbilder (Microsoft Fluent 3D)
+* **Bildstil B:** 3D-Wetterbilder plus Foto-Hintergrund je Wetterlage in der Aktuell-Karte. Die Fotos kommen aus einem Ordner, standardmäßig `<Symcon>/media/wetterpro`. Benenne sie `klar-tag`, `klar-nacht`, `wolkig-tag`, `wolkig-nacht`, `bedeckt`, `nebel`, `regen`, `gewitter` und `schnee` (.jpg, .png oder .webp, je ca. 300 KB). Nutze nur eigene Fotos oder Fotos mit passender Lizenz, z. B. von Pexels.
+* **Vorhersage** für 1–16 Tage mit Piktogrammen. In der Kachel lässt sich die Zahl der Tage umschalten.
+* **DWD-Unwetterwarnungen:** amtlich, mit Warnstufe und Benachrichtigung per Visualisierung, E-Mail oder Skript.
+* **Zusatzfunktionen**, jede einzeln per Schalter:
+  * Regenradar mit Regen-Nowcast (Beginn und Ende)
+  * Pollenflug (DWD-Index oder CAMS)
+  * UV-Index, Luftqualität (EAQI, PM2.5, PM10, NO₂, O₃), Saharastaub
+  * Sonne & Mond (Auf- und Untergang, Dämmerung, Azimut und Höhe, Mondphase)
+  * Frost & Glätte, Schneefallgrenze, Gewitterrisiko (CAPE), Blitzortung
+  * Taupunkt, gefühlte Temperatur und absolute Feuchte
+  * Trends: Temperatur, Luftdrucktendenz, Wetterumschwung, Min/Max mit Uhrzeit
+  * Abweichung vom langjährigen Mittel (1991–2020)
+  * Biowetter, Migräne-Risiko, Hitze-, Kälte- und Schwülebelastung
+  * Garten: Bodentemperatur, Bodenfeuchte, Verdunstung ET₀
+  * Schneehöhe und geschätzte Schneelast, Spätfrostwarnung
+  * Heizgradtage (VDI 3807) und Heizempfehlung für die Gasheizung
+  * Statistik: Regen pro Tag, Woche, Monat und Jahr, Monatsgrafik, Jahresrekorde
+* **Hausautomation:** Bool-Variablen für folgende Funktionen.
+  * Sturmschutz
+  * Beschattung je Fassade (Sonnenstand und Strahlung)
+  * Bewässerungsfreigabe mit Laufzeit
+  * Frostschutz
+  * Glatteis an der Auffahrt
+  * Regen- und Fensterwarnung
+  * Lüftungsempfehlung
+
+Alle Standardquellen sind kostenlos und brauchen keinen API-Key.
+
+## Installation
+
+1. Kopiere den Ordner `SymconWetterPro` in das Modulverzeichnis von IP-Symcon:
+   * Linux/SymBox: `/var/lib/symcon/modules/`
+   * Windows: `C:\ProgramData\Symcon\modules\`
+
+   Alternativ legst du ihn in ein eigenes Git-Repository und fügst ihn über das **Module Control** hinzu.
+2. Lade die Module über das Module Control neu oder starte IP-Symcon neu.
+3. Lege unter *Instanz hinzufügen* die Instanz **WetterPro** an.
+4. Setze den Standort. Bleibt er leer, wird der Standort aus der IP-Symcon *Location Control* verwendet.
+5. Ordne die eigene Station zu, wähle die Datenquellen und schalte die gewünschten Funktionen ein. Mit „Verbindung testen“ prüfst du alle Dienste.
+
+Voraussetzung ist IP-Symcon 7.0 oder neuer. Die Kachel nutzt das HTML-SDK der Kachel-Visualisierung. Für das WebFront gibt es zusätzlich die Variable „Wetter (HTML)“.
+
+### Ecowitt / Froggit per WebHook
+
+Stelle in der WS View App unter *Weather Services → Customized* Folgendes ein:
+
+| Einstellung | Wert |
+|---|---|
+| Protokoll | Ecowitt |
+| Server | IP von IP-Symcon |
+| Port | 3777 |
+| Pfad | `/hook/wetterpro<InstanzID>` |
+| Intervall | 60 s |
+
+Im Modul stellst du die Anbindung „Ecowitt / Froggit / WU-Protokoll per WebHook“ ein.
+
+### Netatmo einrichten
+
+1. Lege auf [dev.netatmo.com](https://dev.netatmo.com) unter *My Apps* eine App an.
+2. Erzeuge im Bereich *Token generator* mit dem Scope `read_station` einen Token.
+3. Trage Client-ID, Client-Secret und Refresh-Token im Modul ein. Das Modul erneuert den Token danach selbst.
+
+## Ereignis-Skript
+
+Ist ein Skript eingetragen, wird es bei diesen Ereignissen aufgerufen. Es erhält `$_IPS['EVENT']`:
+
+* `DWD_WARNUNG` mit `LEVEL`, `EVENT`, `HEADLINE` und `TEXT`
+* `AUTOMATION` mit `TRIGGER` (Storm, Frost, Ice, RainWarn) und `TEXT`, jeweils beim Einschalten
+* `SPAETFROST` mit `TEXT`
+
+Beispiel:
+
+```php
+<?php
+if ($_IPS['EVENT'] == 'AUTOMATION' && $_IPS['TRIGGER'] == 'Storm') {
+    // Markise einfahren
+}
+```
+
+## Öffentliche Funktionen
+
+`WPRO_Update($id)`, `WPRO_UpdateForecast($id)`, `WPRO_UpdateWarnings($id)`, `WPRO_UpdateStation($id)`, `WPRO_TestConnection($id)`, `WPRO_ResetStatistics($id)`
+
+## Lizenzen der Bilder
+
+* Fluent Emoji 3D von Microsoft, MIT-Lizenz (`icons/LICENSE-FluentEmoji.txt`)
+
+## Hinweise
+
+* Die Werte für Biowetter, Migräne, Heizempfehlung und Schneelast sind eigene Berechnungen aus Luftdruck, Temperatur und Feuchte. Sie sind keine amtlichen DWD-Produkte.
+* Die Statistik zählt ab der Installation mit. Die Jahresrekorde beginnen jedes Jahr neu.
+* Pollendaten gibt es nur in der Saison. Die DWD-Region wählst du in der Konfiguration.
+* Datenquellen:
+  * [Open-Meteo](https://open-meteo.com), Lizenz CC BY 4.0
+  * [Bright Sky](https://brightsky.dev) mit Daten des Deutschen Wetterdienstes
+  * [DWD Open Data](https://opendata.dwd.de)

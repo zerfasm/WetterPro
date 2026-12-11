@@ -1,0 +1,12 @@
+{
+    "id": "{A1F327E6-F414-4957-9BEF-C2B3BDF7F204}",
+    "name": "WetterPro",
+    "type": 3,
+    "vendor": "",
+    "aliases": ["Wetter Pro", "Wetterstation & Vorhersage"],
+    "parentRequirements": [],
+    "childRequirements": [],
+    "implemented": [],
+    "prefix": "WPRO",
+    "url": ""
+}

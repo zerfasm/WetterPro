@@ -1,0 +1,2043 @@
+{
+  "elements": [
+    {
+      "type": "ExpansionPanel",
+      "caption": "1 · Standort",
+      "expanded": true,
+      "items": [
+        {
+          "type": "SelectLocation",
+          "name": "Location",
+          "caption": "Standort (leer = Standort aus IP-Symcon Location Control)"
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "ValidationTextBox",
+              "name": "PlaceName",
+              "caption": "Anzeigename (z. B. Ort)"
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "Elevation",
+              "caption": "Höhe über NN (0 = automatisch)",
+              "suffix": "m"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "ExpansionPanel",
+      "caption": "2 · Wetterdienste (Profi-Daten)",
+      "expanded": false,
+      "items": [
+        {
+          "type": "Label",
+          "caption": "Open-Meteo und Bright Sky (DWD Open Data) sind kostenlos und brauchen keinen API-Key."
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Select",
+              "name": "ForecastProvider",
+              "caption": "Hauptanbieter Vorhersage",
+              "options": [
+                {
+                  "caption": "Open-Meteo (DWD ICON, ECMWF u. a.) · kostenlos",
+                  "value": "openmeteo"
+                },
+                {
+                  "caption": "Bright Sky (DWD MOSMIX) · kostenlos",
+                  "value": "brightsky"
+                },
+                {
+                  "caption": "meteoblue (API-Key)",
+                  "value": "meteoblue"
+                },
+                {
+                  "caption": "OpenWeatherMap One Call 3.0 (API-Key)",
+                  "value": "owm"
+                },
+                {
+                  "caption": "Tomorrow.io (API-Key)",
+                  "value": "tomorrow"
+                },
+                {
+                  "caption": "Visual Crossing (API-Key)",
+                  "value": "visualcrossing"
+                },
+                {
+                  "caption": "Pirate Weather (API-Key)",
+                  "value": "pirate"
+                }
+              ]
+            },
+            {
+              "type": "Select",
+              "name": "Model",
+              "caption": "Wettermodell (Open-Meteo)",
+              "options": [
+                {
+                  "caption": "Automatisch (best match)",
+                  "value": "best_match"
+                },
+                {
+                  "caption": "DWD ICON (D2 → EU → Global)",
+                  "value": "icon_seamless"
+                },
+                {
+                  "caption": "ECMWF IFS",
+                  "value": "ecmwf_ifs025"
+                },
+                {
+                  "caption": "NOAA GFS",
+                  "value": "gfs_seamless"
+                },
+                {
+                  "caption": "Météo-France",
+                  "value": "meteofrance_seamless"
+                }
+              ]
+            },
+            {
+              "type": "Select",
+              "name": "FallbackProvider",
+              "caption": "Ausweichanbieter bei Störung",
+              "options": [
+                {
+                  "caption": "Open-Meteo (DWD ICON, ECMWF u. a.) · kostenlos",
+                  "value": "openmeteo"
+                },
+                {
+                  "caption": "Bright Sky (DWD MOSMIX) · kostenlos",
+                  "value": "brightsky"
+                },
+                {
+                  "caption": "meteoblue (API-Key)",
+                  "value": "meteoblue"
+                },
+                {
+                  "caption": "OpenWeatherMap One Call 3.0 (API-Key)",
+                  "value": "owm"
+                },
+                {
+                  "caption": "Tomorrow.io (API-Key)",
+                  "value": "tomorrow"
+                },
+                {
+                  "caption": "Visual Crossing (API-Key)",
+                  "value": "visualcrossing"
+                },
+                {
+                  "caption": "Pirate Weather (API-Key)",
+                  "value": "pirate"
+                },
+                {
+                  "caption": "keiner",
+                  "value": "none"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "Label",
+          "caption": "Optionale Dienste: Nur ein Dienst mit eingetragenem API-Key kann als Quelle gewählt werden. Kostenlose Kontingente gibt es bei allen."
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "PasswordTextBox",
+              "name": "MeteoblueKey",
+              "caption": "API-Key meteoblue"
+            },
+            {
+              "type": "PasswordTextBox",
+              "name": "OWMKey",
+              "caption": "API-Key OpenWeatherMap"
+            },
+            {
+              "type": "PasswordTextBox",
+              "name": "TomorrowKey",
+              "caption": "API-Key Tomorrow.io"
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "PasswordTextBox",
+              "name": "VisualCrossingKey",
+              "caption": "API-Key Visual Crossing"
+            },
+            {
+              "type": "PasswordTextBox",
+              "name": "PirateKey",
+              "caption": "API-Key Pirate Weather"
+            },
+            {
+              "type": "PasswordTextBox",
+              "name": "WUKey",
+              "caption": "API-Key Weather Underground"
+            }
+          ]
+        },
+        {
+          "type": "Label",
+          "caption": "Netatmo (eigene Station oder öffentliche Stationen in der Nähe): App auf dev.netatmo.com anlegen, Scope read_station, dort Refresh-Token erzeugen."
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "ValidationTextBox",
+              "name": "NetatmoClientID",
+              "caption": "Netatmo Client-ID"
+            },
+            {
+              "type": "PasswordTextBox",
+              "name": "NetatmoClientSecret",
+              "caption": "Netatmo Client-Secret"
+            },
+            {
+              "type": "PasswordTextBox",
+              "name": "NetatmoRefreshToken",
+              "caption": "Netatmo Refresh-Token"
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "NetatmoRadius",
+              "caption": "Umkreis Nachbarstationen",
+              "suffix": "km",
+              "minimum": 1,
+              "maximum": 25
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "ExpansionPanel",
+      "caption": "3 · Eigene Wetterstation",
+      "expanded": false,
+      "items": [
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Select",
+              "name": "StationMode",
+              "caption": "Anbindung",
+              "options": [
+                {
+                  "caption": "Vorhandene Variablen zuordnen",
+                  "value": "variables"
+                },
+                {
+                  "caption": "Ecowitt / Froggit / WU-Protokoll per WebHook",
+                  "value": "webhook"
+                },
+                {
+                  "caption": "Weather Underground PWS (API-Key)",
+                  "value": "wu"
+                },
+                {
+                  "caption": "Netatmo Wetterstation",
+                  "value": "netatmo"
+                },
+                {
+                  "caption": "keine eigene Station",
+                  "value": "none"
+                }
+              ]
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "StaleMinutes",
+              "caption": "Daten veraltet nach",
+              "suffix": "min"
+            },
+            {
+              "type": "ValidationTextBox",
+              "name": "WUStationID",
+              "caption": "WU Stations-ID (nur PWS)"
+            }
+          ]
+        },
+        {
+          "type": "Label",
+          "name": "HookInfo",
+          "caption": "WebHook: /hook/wetterpro<InstanzID> (bei Ecowitt „Benutzerdefinierter Server“, Protokoll Ecowitt oder Wunderground)"
+        },
+        {
+          "type": "Label",
+          "caption": "Variablenzuordnung (nur bei „Vorhandene Variablen zuordnen“, metrische Einheiten):"
+        },
+        {
+          "type": "SelectVariable",
+          "name": "Var_Temperature",
+          "caption": "Außentemperatur (°C)",
+          "width": "600px"
+        },
+        {
+          "type": "SelectVariable",
+          "name": "Var_Humidity",
+          "caption": "Luftfeuchte (%)",
+          "width": "600px"
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "SelectVariable",
+              "name": "Var_Pressure",
+              "caption": "Luftdruck (hPa)",
+              "width": "600px"
+            },
+            {
+              "type": "CheckBox",
+              "name": "PressureIsAbsolute",
+              "caption": "Wert ist Absolutdruck (auf Meereshöhe umrechnen)"
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "SelectVariable",
+              "name": "Var_WindSpeed",
+              "caption": "Windgeschwindigkeit",
+              "width": "600px"
+            },
+            {
+              "type": "Select",
+              "name": "WindUnit",
+              "caption": "Einheit Wind",
+              "options": [
+                {
+                  "caption": "km/h",
+                  "value": "kmh"
+                },
+                {
+                  "caption": "m/s",
+                  "value": "ms"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "SelectVariable",
+          "name": "Var_WindGust",
+          "caption": "Windböen",
+          "width": "600px"
+        },
+        {
+          "type": "SelectVariable",
+          "name": "Var_WindDir",
+          "caption": "Windrichtung (°)",
+          "width": "600px"
+        },
+        {
+          "type": "SelectVariable",
+          "name": "Var_RainRate",
+          "caption": "Regenrate (mm/h)",
+          "width": "600px"
+        },
+        {
+          "type": "SelectVariable",
+          "name": "Var_RainDay",
+          "caption": "Regen heute (mm, Tagessumme)",
+          "width": "600px"
+        },
+        {
+          "type": "SelectVariable",
+          "name": "Var_Radiation",
+          "caption": "Globalstrahlung (W/m²)",
+          "width": "600px"
+        },
+        {
+          "type": "SelectVariable",
+          "name": "Var_UV",
+          "caption": "UV-Index",
+          "width": "600px"
+        },
+        {
+          "type": "SelectVariable",
+          "name": "Var_LightningDist",
+          "caption": "Blitz-Entfernung (km, optional)",
+          "width": "600px"
+        },
+        {
+          "type": "SelectVariable",
+          "name": "Var_LightningCount",
+          "caption": "Blitz-Anzahl (optional)",
+          "width": "600px"
+        },
+        {
+          "type": "SelectVariable",
+          "name": "Var_IndoorTemp",
+          "caption": "Innentemperatur (für Lüftungsempfehlung)",
+          "width": "600px"
+        },
+        {
+          "type": "SelectVariable",
+          "name": "Var_IndoorHumidity",
+          "caption": "Innen-Luftfeuchte (für Lüftungsempfehlung)",
+          "width": "600px"
+        }
+      ]
+    },
+    {
+      "type": "ExpansionPanel",
+      "caption": "4 · Datenquelle je Wert",
+      "expanded": false,
+      "items": [
+        {
+          "type": "Label",
+          "caption": "Für jeden Wert wählbar. Ist die Quelle veraltet oder unplausibel, wird die Ausweichquelle verwendet."
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Label",
+              "caption": "Temperatur",
+              "width": "240px"
+            },
+            {
+              "type": "Select",
+              "name": "Src_Temperature",
+              "caption": "Quelle",
+              "options": [
+                {
+                  "caption": "Eigene Station",
+                  "value": "station"
+                },
+                {
+                  "caption": "DWD-Messstation (Bright Sky)",
+                  "value": "dwd"
+                },
+                {
+                  "caption": "Wettermodell (Open-Meteo)",
+                  "value": "model"
+                },
+                {
+                  "caption": "Netatmo-Stationen in der Nähe (Median)",
+                  "value": "netatmo_public"
+                },
+                {
+                  "caption": "meteoblue (API-Key)",
+                  "value": "meteoblue"
+                },
+                {
+                  "caption": "OpenWeatherMap (API-Key)",
+                  "value": "owm"
+                },
+                {
+                  "caption": "Tomorrow.io (API-Key)",
+                  "value": "tomorrow"
+                },
+                {
+                  "caption": "Visual Crossing (API-Key)",
+                  "value": "visualcrossing"
+                },
+                {
+                  "caption": "Pirate Weather (API-Key)",
+                  "value": "pirate"
+                },
+                {
+                  "caption": "Maximum aller Quellen",
+                  "value": "max"
+                },
+                {
+                  "caption": "keine",
+                  "value": "none"
+                }
+              ]
+            },
+            {
+              "type": "Select",
+              "name": "Fb_Temperature",
+              "caption": "Ausweichquelle",
+              "options": [
+                {
+                  "caption": "Eigene Station",
+                  "value": "station"
+                },
+                {
+                  "caption": "DWD-Messstation (Bright Sky)",
+                  "value": "dwd"
+                },
+                {
+                  "caption": "Wettermodell (Open-Meteo)",
+                  "value": "model"
+                },
+                {
+                  "caption": "Netatmo-Stationen in der Nähe (Median)",
+                  "value": "netatmo_public"
+                },
+                {
+                  "caption": "meteoblue (API-Key)",
+                  "value": "meteoblue"
+                },
+                {
+                  "caption": "OpenWeatherMap (API-Key)",
+                  "value": "owm"
+                },
+                {
+                  "caption": "Tomorrow.io (API-Key)",
+                  "value": "tomorrow"
+                },
+                {
+                  "caption": "Visual Crossing (API-Key)",
+                  "value": "visualcrossing"
+                },
+                {
+                  "caption": "Pirate Weather (API-Key)",
+                  "value": "pirate"
+                },
+                {
+                  "caption": "Maximum aller Quellen",
+                  "value": "max"
+                },
+                {
+                  "caption": "keine",
+                  "value": "none"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Label",
+              "caption": "Luftfeuchte / Taupunkt",
+              "width": "240px"
+            },
+            {
+              "type": "Select",
+              "name": "Src_Humidity",
+              "caption": "Quelle",
+              "options": [
+                {
+                  "caption": "Eigene Station",
+                  "value": "station"
+                },
+                {
+                  "caption": "DWD-Messstation (Bright Sky)",
+                  "value": "dwd"
+                },
+                {
+                  "caption": "Wettermodell (Open-Meteo)",
+                  "value": "model"
+                },
+                {
+                  "caption": "Netatmo-Stationen in der Nähe (Median)",
+                  "value": "netatmo_public"
+                },
+                {
+                  "caption": "meteoblue (API-Key)",
+                  "value": "meteoblue"
+                },
+                {
+                  "caption": "OpenWeatherMap (API-Key)",
+                  "value": "owm"
+                },
+                {
+                  "caption": "Tomorrow.io (API-Key)",
+                  "value": "tomorrow"
+                },
+                {
+                  "caption": "Visual Crossing (API-Key)",
+                  "value": "visualcrossing"
+                },
+                {
+                  "caption": "Pirate Weather (API-Key)",
+                  "value": "pirate"
+                },
+                {
+                  "caption": "Maximum aller Quellen",
+                  "value": "max"
+                },
+                {
+                  "caption": "keine",
+                  "value": "none"
+                }
+              ]
+            },
+            {
+              "type": "Select",
+              "name": "Fb_Humidity",
+              "caption": "Ausweichquelle",
+              "options": [
+                {
+                  "caption": "Eigene Station",
+                  "value": "station"
+                },
+                {
+                  "caption": "DWD-Messstation (Bright Sky)",
+                  "value": "dwd"
+                },
+                {
+                  "caption": "Wettermodell (Open-Meteo)",
+                  "value": "model"
+                },
+                {
+                  "caption": "Netatmo-Stationen in der Nähe (Median)",
+                  "value": "netatmo_public"
+                },
+                {
+                  "caption": "meteoblue (API-Key)",
+                  "value": "meteoblue"
+                },
+                {
+                  "caption": "OpenWeatherMap (API-Key)",
+                  "value": "owm"
+                },
+                {
+                  "caption": "Tomorrow.io (API-Key)",
+                  "value": "tomorrow"
+                },
+                {
+                  "caption": "Visual Crossing (API-Key)",
+                  "value": "visualcrossing"
+                },
+                {
+                  "caption": "Pirate Weather (API-Key)",
+                  "value": "pirate"
+                },
+                {
+                  "caption": "Maximum aller Quellen",
+                  "value": "max"
+                },
+                {
+                  "caption": "keine",
+                  "value": "none"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Label",
+              "caption": "Luftdruck",
+              "width": "240px"
+            },
+            {
+              "type": "Select",
+              "name": "Src_Pressure",
+              "caption": "Quelle",
+              "options": [
+                {
+                  "caption": "Eigene Station",
+                  "value": "station"
+                },
+                {
+                  "caption": "DWD-Messstation (Bright Sky)",
+                  "value": "dwd"
+                },
+                {
+                  "caption": "Wettermodell (Open-Meteo)",
+                  "value": "model"
+                },
+                {
+                  "caption": "Netatmo-Stationen in der Nähe (Median)",
+                  "value": "netatmo_public"
+                },
+                {
+                  "caption": "meteoblue (API-Key)",
+                  "value": "meteoblue"
+                },
+                {
+                  "caption": "OpenWeatherMap (API-Key)",
+                  "value": "owm"
+                },
+                {
+                  "caption": "Tomorrow.io (API-Key)",
+                  "value": "tomorrow"
+                },
+                {
+                  "caption": "Visual Crossing (API-Key)",
+                  "value": "visualcrossing"
+                },
+                {
+                  "caption": "Pirate Weather (API-Key)",
+                  "value": "pirate"
+                },
+                {
+                  "caption": "Maximum aller Quellen",
+                  "value": "max"
+                },
+                {
+                  "caption": "keine",
+                  "value": "none"
+                }
+              ]
+            },
+            {
+              "type": "Select",
+              "name": "Fb_Pressure",
+              "caption": "Ausweichquelle",
+              "options": [
+                {
+                  "caption": "Eigene Station",
+                  "value": "station"
+                },
+                {
+                  "caption": "DWD-Messstation (Bright Sky)",
+                  "value": "dwd"
+                },
+                {
+                  "caption": "Wettermodell (Open-Meteo)",
+                  "value": "model"
+                },
+                {
+                  "caption": "Netatmo-Stationen in der Nähe (Median)",
+                  "value": "netatmo_public"
+                },
+                {
+                  "caption": "meteoblue (API-Key)",
+                  "value": "meteoblue"
+                },
+                {
+                  "caption": "OpenWeatherMap (API-Key)",
+                  "value": "owm"
+                },
+                {
+                  "caption": "Tomorrow.io (API-Key)",
+                  "value": "tomorrow"
+                },
+                {
+                  "caption": "Visual Crossing (API-Key)",
+                  "value": "visualcrossing"
+                },
+                {
+                  "caption": "Pirate Weather (API-Key)",
+                  "value": "pirate"
+                },
+                {
+                  "caption": "Maximum aller Quellen",
+                  "value": "max"
+                },
+                {
+                  "caption": "keine",
+                  "value": "none"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Label",
+              "caption": "Wind / Böen / Richtung",
+              "width": "240px"
+            },
+            {
+              "type": "Select",
+              "name": "Src_Wind",
+              "caption": "Quelle",
+              "options": [
+                {
+                  "caption": "Eigene Station",
+                  "value": "station"
+                },
+                {
+                  "caption": "DWD-Messstation (Bright Sky)",
+                  "value": "dwd"
+                },
+                {
+                  "caption": "Wettermodell (Open-Meteo)",
+                  "value": "model"
+                },
+                {
+                  "caption": "Netatmo-Stationen in der Nähe (Median)",
+                  "value": "netatmo_public"
+                },
+                {
+                  "caption": "meteoblue (API-Key)",
+                  "value": "meteoblue"
+                },
+                {
+                  "caption": "OpenWeatherMap (API-Key)",
+                  "value": "owm"
+                },
+                {
+                  "caption": "Tomorrow.io (API-Key)",
+                  "value": "tomorrow"
+                },
+                {
+                  "caption": "Visual Crossing (API-Key)",
+                  "value": "visualcrossing"
+                },
+                {
+                  "caption": "Pirate Weather (API-Key)",
+                  "value": "pirate"
+                },
+                {
+                  "caption": "Maximum aller Quellen",
+                  "value": "max"
+                },
+                {
+                  "caption": "keine",
+                  "value": "none"
+                }
+              ]
+            },
+            {
+              "type": "Select",
+              "name": "Fb_Wind",
+              "caption": "Ausweichquelle",
+              "options": [
+                {
+                  "caption": "Eigene Station",
+                  "value": "station"
+                },
+                {
+                  "caption": "DWD-Messstation (Bright Sky)",
+                  "value": "dwd"
+                },
+                {
+                  "caption": "Wettermodell (Open-Meteo)",
+                  "value": "model"
+                },
+                {
+                  "caption": "Netatmo-Stationen in der Nähe (Median)",
+                  "value": "netatmo_public"
+                },
+                {
+                  "caption": "meteoblue (API-Key)",
+                  "value": "meteoblue"
+                },
+                {
+                  "caption": "OpenWeatherMap (API-Key)",
+                  "value": "owm"
+                },
+                {
+                  "caption": "Tomorrow.io (API-Key)",
+                  "value": "tomorrow"
+                },
+                {
+                  "caption": "Visual Crossing (API-Key)",
+                  "value": "visualcrossing"
+                },
+                {
+                  "caption": "Pirate Weather (API-Key)",
+                  "value": "pirate"
+                },
+                {
+                  "caption": "Maximum aller Quellen",
+                  "value": "max"
+                },
+                {
+                  "caption": "keine",
+                  "value": "none"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Label",
+              "caption": "Niederschlag",
+              "width": "240px"
+            },
+            {
+              "type": "Select",
+              "name": "Src_Rain",
+              "caption": "Quelle",
+              "options": [
+                {
+                  "caption": "Eigene Station",
+                  "value": "station"
+                },
+                {
+                  "caption": "DWD-Messstation (Bright Sky)",
+                  "value": "dwd"
+                },
+                {
+                  "caption": "Wettermodell (Open-Meteo)",
+                  "value": "model"
+                },
+                {
+                  "caption": "Netatmo-Stationen in der Nähe (Median)",
+                  "value": "netatmo_public"
+                },
+                {
+                  "caption": "meteoblue (API-Key)",
+                  "value": "meteoblue"
+                },
+                {
+                  "caption": "OpenWeatherMap (API-Key)",
+                  "value": "owm"
+                },
+                {
+                  "caption": "Tomorrow.io (API-Key)",
+                  "value": "tomorrow"
+                },
+                {
+                  "caption": "Visual Crossing (API-Key)",
+                  "value": "visualcrossing"
+                },
+                {
+                  "caption": "Pirate Weather (API-Key)",
+                  "value": "pirate"
+                },
+                {
+                  "caption": "Maximum aller Quellen",
+                  "value": "max"
+                },
+                {
+                  "caption": "keine",
+                  "value": "none"
+                }
+              ]
+            },
+            {
+              "type": "Select",
+              "name": "Fb_Rain",
+              "caption": "Ausweichquelle",
+              "options": [
+                {
+                  "caption": "Eigene Station",
+                  "value": "station"
+                },
+                {
+                  "caption": "DWD-Messstation (Bright Sky)",
+                  "value": "dwd"
+                },
+                {
+                  "caption": "Wettermodell (Open-Meteo)",
+                  "value": "model"
+                },
+                {
+                  "caption": "Netatmo-Stationen in der Nähe (Median)",
+                  "value": "netatmo_public"
+                },
+                {
+                  "caption": "meteoblue (API-Key)",
+                  "value": "meteoblue"
+                },
+                {
+                  "caption": "OpenWeatherMap (API-Key)",
+                  "value": "owm"
+                },
+                {
+                  "caption": "Tomorrow.io (API-Key)",
+                  "value": "tomorrow"
+                },
+                {
+                  "caption": "Visual Crossing (API-Key)",
+                  "value": "visualcrossing"
+                },
+                {
+                  "caption": "Pirate Weather (API-Key)",
+                  "value": "pirate"
+                },
+                {
+                  "caption": "Maximum aller Quellen",
+                  "value": "max"
+                },
+                {
+                  "caption": "keine",
+                  "value": "none"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Label",
+              "caption": "Globalstrahlung",
+              "width": "240px"
+            },
+            {
+              "type": "Select",
+              "name": "Src_Radiation",
+              "caption": "Quelle",
+              "options": [
+                {
+                  "caption": "Eigene Station",
+                  "value": "station"
+                },
+                {
+                  "caption": "DWD-Messstation (Bright Sky)",
+                  "value": "dwd"
+                },
+                {
+                  "caption": "Wettermodell (Open-Meteo)",
+                  "value": "model"
+                },
+                {
+                  "caption": "Netatmo-Stationen in der Nähe (Median)",
+                  "value": "netatmo_public"
+                },
+                {
+                  "caption": "meteoblue (API-Key)",
+                  "value": "meteoblue"
+                },
+                {
+                  "caption": "OpenWeatherMap (API-Key)",
+                  "value": "owm"
+                },
+                {
+                  "caption": "Tomorrow.io (API-Key)",
+                  "value": "tomorrow"
+                },
+                {
+                  "caption": "Visual Crossing (API-Key)",
+                  "value": "visualcrossing"
+                },
+                {
+                  "caption": "Pirate Weather (API-Key)",
+                  "value": "pirate"
+                },
+                {
+                  "caption": "Maximum aller Quellen",
+                  "value": "max"
+                },
+                {
+                  "caption": "keine",
+                  "value": "none"
+                }
+              ]
+            },
+            {
+              "type": "Select",
+              "name": "Fb_Radiation",
+              "caption": "Ausweichquelle",
+              "options": [
+                {
+                  "caption": "Eigene Station",
+                  "value": "station"
+                },
+                {
+                  "caption": "DWD-Messstation (Bright Sky)",
+                  "value": "dwd"
+                },
+                {
+                  "caption": "Wettermodell (Open-Meteo)",
+                  "value": "model"
+                },
+                {
+                  "caption": "Netatmo-Stationen in der Nähe (Median)",
+                  "value": "netatmo_public"
+                },
+                {
+                  "caption": "meteoblue (API-Key)",
+                  "value": "meteoblue"
+                },
+                {
+                  "caption": "OpenWeatherMap (API-Key)",
+                  "value": "owm"
+                },
+                {
+                  "caption": "Tomorrow.io (API-Key)",
+                  "value": "tomorrow"
+                },
+                {
+                  "caption": "Visual Crossing (API-Key)",
+                  "value": "visualcrossing"
+                },
+                {
+                  "caption": "Pirate Weather (API-Key)",
+                  "value": "pirate"
+                },
+                {
+                  "caption": "Maximum aller Quellen",
+                  "value": "max"
+                },
+                {
+                  "caption": "keine",
+                  "value": "none"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Label",
+              "caption": "UV-Index",
+              "width": "240px"
+            },
+            {
+              "type": "Select",
+              "name": "Src_UV",
+              "caption": "Quelle",
+              "options": [
+                {
+                  "caption": "Eigene Station",
+                  "value": "station"
+                },
+                {
+                  "caption": "DWD-Messstation (Bright Sky)",
+                  "value": "dwd"
+                },
+                {
+                  "caption": "Wettermodell (Open-Meteo)",
+                  "value": "model"
+                },
+                {
+                  "caption": "Netatmo-Stationen in der Nähe (Median)",
+                  "value": "netatmo_public"
+                },
+                {
+                  "caption": "meteoblue (API-Key)",
+                  "value": "meteoblue"
+                },
+                {
+                  "caption": "OpenWeatherMap (API-Key)",
+                  "value": "owm"
+                },
+                {
+                  "caption": "Tomorrow.io (API-Key)",
+                  "value": "tomorrow"
+                },
+                {
+                  "caption": "Visual Crossing (API-Key)",
+                  "value": "visualcrossing"
+                },
+                {
+                  "caption": "Pirate Weather (API-Key)",
+                  "value": "pirate"
+                },
+                {
+                  "caption": "Maximum aller Quellen",
+                  "value": "max"
+                },
+                {
+                  "caption": "keine",
+                  "value": "none"
+                }
+              ]
+            },
+            {
+              "type": "Select",
+              "name": "Fb_UV",
+              "caption": "Ausweichquelle",
+              "options": [
+                {
+                  "caption": "Eigene Station",
+                  "value": "station"
+                },
+                {
+                  "caption": "DWD-Messstation (Bright Sky)",
+                  "value": "dwd"
+                },
+                {
+                  "caption": "Wettermodell (Open-Meteo)",
+                  "value": "model"
+                },
+                {
+                  "caption": "Netatmo-Stationen in der Nähe (Median)",
+                  "value": "netatmo_public"
+                },
+                {
+                  "caption": "meteoblue (API-Key)",
+                  "value": "meteoblue"
+                },
+                {
+                  "caption": "OpenWeatherMap (API-Key)",
+                  "value": "owm"
+                },
+                {
+                  "caption": "Tomorrow.io (API-Key)",
+                  "value": "tomorrow"
+                },
+                {
+                  "caption": "Visual Crossing (API-Key)",
+                  "value": "visualcrossing"
+                },
+                {
+                  "caption": "Pirate Weather (API-Key)",
+                  "value": "pirate"
+                },
+                {
+                  "caption": "Maximum aller Quellen",
+                  "value": "max"
+                },
+                {
+                  "caption": "keine",
+                  "value": "none"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Label",
+              "caption": "Wetterzustand / Piktogramm",
+              "width": "240px"
+            },
+            {
+              "type": "Select",
+              "name": "Src_Condition",
+              "caption": "Quelle",
+              "options": [
+                {
+                  "caption": "Eigene Station",
+                  "value": "station"
+                },
+                {
+                  "caption": "DWD-Messstation (Bright Sky)",
+                  "value": "dwd"
+                },
+                {
+                  "caption": "Wettermodell (Open-Meteo)",
+                  "value": "model"
+                },
+                {
+                  "caption": "Netatmo-Stationen in der Nähe (Median)",
+                  "value": "netatmo_public"
+                },
+                {
+                  "caption": "meteoblue (API-Key)",
+                  "value": "meteoblue"
+                },
+                {
+                  "caption": "OpenWeatherMap (API-Key)",
+                  "value": "owm"
+                },
+                {
+                  "caption": "Tomorrow.io (API-Key)",
+                  "value": "tomorrow"
+                },
+                {
+                  "caption": "Visual Crossing (API-Key)",
+                  "value": "visualcrossing"
+                },
+                {
+                  "caption": "Pirate Weather (API-Key)",
+                  "value": "pirate"
+                },
+                {
+                  "caption": "Maximum aller Quellen",
+                  "value": "max"
+                },
+                {
+                  "caption": "keine",
+                  "value": "none"
+                }
+              ]
+            },
+            {
+              "type": "Select",
+              "name": "Fb_Condition",
+              "caption": "Ausweichquelle",
+              "options": [
+                {
+                  "caption": "Eigene Station",
+                  "value": "station"
+                },
+                {
+                  "caption": "DWD-Messstation (Bright Sky)",
+                  "value": "dwd"
+                },
+                {
+                  "caption": "Wettermodell (Open-Meteo)",
+                  "value": "model"
+                },
+                {
+                  "caption": "Netatmo-Stationen in der Nähe (Median)",
+                  "value": "netatmo_public"
+                },
+                {
+                  "caption": "meteoblue (API-Key)",
+                  "value": "meteoblue"
+                },
+                {
+                  "caption": "OpenWeatherMap (API-Key)",
+                  "value": "owm"
+                },
+                {
+                  "caption": "Tomorrow.io (API-Key)",
+                  "value": "tomorrow"
+                },
+                {
+                  "caption": "Visual Crossing (API-Key)",
+                  "value": "visualcrossing"
+                },
+                {
+                  "caption": "Pirate Weather (API-Key)",
+                  "value": "pirate"
+                },
+                {
+                  "caption": "Maximum aller Quellen",
+                  "value": "max"
+                },
+                {
+                  "caption": "keine",
+                  "value": "none"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "CheckBox",
+          "name": "CheckPlausibility",
+          "caption": "Plausibilitätsprüfung (z. B. Temperatur max. 8 K Abweichung zum Modell)"
+        }
+      ]
+    },
+    {
+      "type": "ExpansionPanel",
+      "caption": "5 · Vorhersage",
+      "expanded": false,
+      "items": [
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "NumberSpinner",
+              "name": "ForecastDays",
+              "caption": "Anzahl Prognosetage (1–16)",
+              "minimum": 1,
+              "maximum": 16
+            },
+            {
+              "type": "CheckBox",
+              "name": "CreateDayVariables",
+              "caption": "Variablen je Prognosetag anlegen"
+            },
+            {
+              "type": "Select",
+              "name": "Theme",
+              "caption": "Kachel-Hintergrund (Voreinstellung)",
+              "options": [
+                {
+                  "caption": "Dunkel",
+                  "value": "dark"
+                },
+                {
+                  "caption": "Hell",
+                  "value": "light"
+                },
+                {
+                  "caption": "Automatisch (hell am Tag, dunkel nachts)",
+                  "value": "auto"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Select",
+              "name": "ImageStyle",
+              "caption": "Bildstil",
+              "options": [
+                {
+                  "caption": "A · 3D-Wetterbilder",
+                  "value": "a"
+                },
+                {
+                  "caption": "B · 3D-Wetterbilder + Foto-Hintergrund",
+                  "value": "b"
+                }
+              ]
+            },
+            {
+              "type": "ValidationTextBox",
+              "name": "PhotoFolder",
+              "caption": "Fotoordner (leer = <Symcon>/media/wetterpro)",
+              "width": "420px"
+            }
+          ]
+        },
+        {
+          "type": "Label",
+          "caption": "Nur für Bildstil B. Dateinamen: klar-tag, klar-nacht, wolkig-tag, wolkig-nacht, bedeckt, nebel, regen, gewitter, schnee (.jpg/.png/.webp, je max. ca. 300 KB). Fehlende Bilder werden übersprungen."
+        }
+      ]
+    },
+    {
+      "type": "ExpansionPanel",
+      "caption": "6 · DWD Unwetterwarnungen",
+      "expanded": false,
+      "items": [
+        {
+          "type": "CheckBox",
+          "name": "Warnings",
+          "caption": "Amtliche DWD-Warnungen abrufen"
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "ValidationTextBox",
+              "name": "WarnCellID",
+              "caption": "Warncell-ID (leer = automatisch aus Standort)"
+            },
+            {
+              "type": "Select",
+              "name": "WarnMinLevel",
+              "caption": "Benachrichtigen ab Warnstufe",
+              "options": [
+                {
+                  "caption": "Stufe 1 · Wetterwarnung (gelb)",
+                  "value": 1
+                },
+                {
+                  "caption": "Stufe 2 · markant (orange)",
+                  "value": 2
+                },
+                {
+                  "caption": "Stufe 3 · Unwetter (rot)",
+                  "value": 3
+                },
+                {
+                  "caption": "Stufe 4 · extrem (violett)",
+                  "value": 4
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "SelectInstance",
+              "name": "NotifyVisuID",
+              "caption": "Push an Visualisierung / WebFront"
+            },
+            {
+              "type": "SelectInstance",
+              "name": "NotifySMTPID",
+              "caption": "E-Mail über SMTP-Instanz"
+            },
+            {
+              "type": "SelectScript",
+              "name": "EventScriptID",
+              "caption": "Ereignis-Skript (optional)"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "ExpansionPanel",
+      "caption": "7 · Zusatzfunktionen (Schalter)",
+      "expanded": false,
+      "items": [
+        {
+          "type": "Label",
+          "caption": "Jede Funktion per Schalter. Ausgeschaltete Funktionen werden nicht abgerufen und ihre Variablen entfernt."
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "F_Radar",
+              "caption": "Regenradar (DWD RADOLAN)"
+            },
+            {
+              "type": "CheckBox",
+              "name": "F_Nowcast",
+              "caption": "Regen-Nowcast (Beginn/Ende 2 h)"
+            },
+            {
+              "type": "CheckBox",
+              "name": "F_Pollen",
+              "caption": "Pollenflug"
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "F_UV",
+              "caption": "UV-Index"
+            },
+            {
+              "type": "CheckBox",
+              "name": "F_AirQuality",
+              "caption": "Luftqualität (EAQI)"
+            },
+            {
+              "type": "CheckBox",
+              "name": "F_Dust",
+              "caption": "Saharastaub"
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "F_SunMoon",
+              "caption": "Sonne & Mond"
+            },
+            {
+              "type": "CheckBox",
+              "name": "F_Frost",
+              "caption": "Frost & Glätte"
+            },
+            {
+              "type": "CheckBox",
+              "name": "F_Thunder",
+              "caption": "Gewitterrisiko"
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "F_Lightning",
+              "caption": "Blitzortung (eigene Station)"
+            },
+            {
+              "type": "CheckBox",
+              "name": "F_Dewpoint",
+              "caption": "Taupunkt & gefühlte Temperatur"
+            },
+            {
+              "type": "CheckBox",
+              "name": "F_Trend",
+              "caption": "Trends & Wetterumschwung"
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "F_Climate",
+              "caption": "Abweichung vom langjährigen Mittel"
+            },
+            {
+              "type": "CheckBox",
+              "name": "F_Bio",
+              "caption": "Biowetter / Wetterfühligkeit"
+            },
+            {
+              "type": "CheckBox",
+              "name": "F_Migraine",
+              "caption": "Migräne-Risiko"
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "F_HeatCold",
+              "caption": "Hitze, Kälte & Schwüle"
+            },
+            {
+              "type": "CheckBox",
+              "name": "F_Garden",
+              "caption": "Garten (Boden, ET₀)"
+            },
+            {
+              "type": "CheckBox",
+              "name": "F_Snow",
+              "caption": "Schnee & Schneelast"
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "F_LateFrost",
+              "caption": "Spätfrostwarnung"
+            },
+            {
+              "type": "CheckBox",
+              "name": "F_Heating",
+              "caption": "Heizgradtage & Heizempfehlung (Gas)"
+            },
+            {
+              "type": "CheckBox",
+              "name": "F_Statistics",
+              "caption": "Statistik & Rekorde"
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Select",
+              "name": "PollenSource",
+              "caption": "Pollenquelle",
+              "options": [
+                {
+                  "caption": "DWD Pollenflug-Gefahrenindex",
+                  "value": "dwd"
+                },
+                {
+                  "caption": "Open-Meteo (CAMS)",
+                  "value": "openmeteo"
+                }
+              ]
+            },
+            {
+              "type": "Select",
+              "name": "PollenRegion",
+              "caption": "DWD-Pollenregion",
+              "options": [
+                {
+                  "caption": "Schleswig-Holstein: Inseln und Marschen",
+                  "value": 11
+                },
+                {
+                  "caption": "Schleswig-Holstein: Geest und Hamburg",
+                  "value": 12
+                },
+                {
+                  "caption": "Mecklenburg-Vorpommern",
+                  "value": 20
+                },
+                {
+                  "caption": "Westl. Niedersachsen und Bremen",
+                  "value": 31
+                },
+                {
+                  "caption": "Östl. Niedersachsen",
+                  "value": 32
+                },
+                {
+                  "caption": "NRW: Rhein.-Westfäl. Tiefland",
+                  "value": 41
+                },
+                {
+                  "caption": "NRW: Ostwestfalen",
+                  "value": 42
+                },
+                {
+                  "caption": "NRW: Mittelgebirge",
+                  "value": 43
+                },
+                {
+                  "caption": "Brandenburg und Berlin",
+                  "value": 50
+                },
+                {
+                  "caption": "Sachsen-Anhalt: Tiefland",
+                  "value": 61
+                },
+                {
+                  "caption": "Sachsen-Anhalt: Harz",
+                  "value": 62
+                },
+                {
+                  "caption": "Thüringen: Tiefland",
+                  "value": 71
+                },
+                {
+                  "caption": "Thüringen: Mittelgebirge",
+                  "value": 72
+                },
+                {
+                  "caption": "Sachsen: Tiefland",
+                  "value": 81
+                },
+                {
+                  "caption": "Sachsen: Mittelgebirge",
+                  "value": 82
+                },
+                {
+                  "caption": "Hessen: Nord und Mittelgebirge",
+                  "value": 91
+                },
+                {
+                  "caption": "Hessen: Rhein-Main",
+                  "value": 92
+                },
+                {
+                  "caption": "RLP: Rhein, Pfalz, Nahe, Mosel",
+                  "value": 101
+                },
+                {
+                  "caption": "RLP: Mittelgebirge",
+                  "value": 102
+                },
+                {
+                  "caption": "Saarland",
+                  "value": 103
+                },
+                {
+                  "caption": "BW: Oberrhein, unteres Neckartal",
+                  "value": 111
+                },
+                {
+                  "caption": "BW: Hohenlohe, mittl. Neckar, Oberschwaben",
+                  "value": 112
+                },
+                {
+                  "caption": "BW: Mittelgebirge",
+                  "value": 113
+                },
+                {
+                  "caption": "Bayern: Allgäu, Oberbayern, Bay. Wald",
+                  "value": 121
+                },
+                {
+                  "caption": "Bayern: Donauniederungen",
+                  "value": 122
+                },
+                {
+                  "caption": "Bayern: nördl. der Donau",
+                  "value": 123
+                },
+                {
+                  "caption": "Bayern: Mainfranken",
+                  "value": 124
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "P_Hasel",
+              "caption": "Hasel"
+            },
+            {
+              "type": "CheckBox",
+              "name": "P_Erle",
+              "caption": "Erle"
+            },
+            {
+              "type": "CheckBox",
+              "name": "P_Esche",
+              "caption": "Esche"
+            },
+            {
+              "type": "CheckBox",
+              "name": "P_Birke",
+              "caption": "Birke"
+            },
+            {
+              "type": "CheckBox",
+              "name": "P_Graeser",
+              "caption": "Gräser"
+            },
+            {
+              "type": "CheckBox",
+              "name": "P_Roggen",
+              "caption": "Roggen"
+            },
+            {
+              "type": "CheckBox",
+              "name": "P_Beifuss",
+              "caption": "Beifuß"
+            },
+            {
+              "type": "CheckBox",
+              "name": "P_Ambrosia",
+              "caption": "Ambrosia"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "ExpansionPanel",
+      "caption": "8 · Hausautomation (Auslöser-Variablen)",
+      "expanded": false,
+      "items": [
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "A_Storm",
+              "caption": "Sturmschutz Markise / Raffstore"
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "A_StormGust",
+              "caption": "ab Böen",
+              "suffix": "km/h"
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "A_Shading",
+              "caption": "Beschattung je Fassade"
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "A_ShadingRadiation",
+              "caption": "ab Strahlung",
+              "suffix": "W/m²"
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "A_ShadingMinTemp",
+              "caption": "nur ab Außentemp. (0 = immer)",
+              "suffix": "°C"
+            }
+          ]
+        },
+        {
+          "type": "List",
+          "name": "Facades",
+          "caption": "Fassaden",
+          "rowCount": 4,
+          "add": true,
+          "delete": true,
+          "columns": [
+            {
+              "caption": "Name",
+              "name": "Name",
+              "width": "auto",
+              "add": "Süd",
+              "edit": {
+                "type": "ValidationTextBox"
+              }
+            },
+            {
+              "caption": "Azimut von (°)",
+              "name": "AzFrom",
+              "width": "140px",
+              "add": 135,
+              "edit": {
+                "type": "NumberSpinner"
+              }
+            },
+            {
+              "caption": "Azimut bis (°)",
+              "name": "AzTo",
+              "width": "140px",
+              "add": 225,
+              "edit": {
+                "type": "NumberSpinner"
+              }
+            },
+            {
+              "caption": "Min. Sonnenhöhe (°)",
+              "name": "MinEl",
+              "width": "170px",
+              "add": 10,
+              "edit": {
+                "type": "NumberSpinner"
+              }
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "A_Irrigation",
+              "caption": "Bewässerungsfreigabe"
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "A_IrrigationDeficit",
+              "caption": "ab Wasserdefizit",
+              "suffix": "mm",
+              "digits": 1
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "A_IrrigationMinPerMm",
+              "caption": "Laufzeit je mm",
+              "suffix": "min"
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "A_Frost",
+              "caption": "Frostschutz (z. B. Heizband)"
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "A_FrostTemp",
+              "caption": "unter",
+              "suffix": "°C",
+              "digits": 1
+            }
+          ]
+        },
+        {
+          "type": "CheckBox",
+          "name": "A_Ice",
+          "caption": "Glatteiswarnung Auffahrt"
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "A_RainWarn",
+              "caption": "Regen-/Fensterwarnung"
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "A_RainWarnMinutes",
+              "caption": "Vorwarnzeit (Radar)",
+              "suffix": "min"
+            }
+          ]
+        },
+        {
+          "type": "CheckBox",
+          "name": "A_Ventilation",
+          "caption": "Lüftungsempfehlung (Taupunkt innen/außen, Schimmelschutz)"
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "NumberSpinner",
+              "name": "HeatingIndoor",
+              "caption": "Heizgradtage: Raumtemperatur",
+              "suffix": "°C",
+              "digits": 1
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "HeatingLimit",
+              "caption": "Heizgrenze",
+              "suffix": "°C",
+              "digits": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "ExpansionPanel",
+      "caption": "9 · Aktualisierung & Archiv",
+      "expanded": false,
+      "items": [
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "NumberSpinner",
+              "name": "IntervalStation",
+              "caption": "Station / aktuelle Werte",
+              "suffix": "s",
+              "minimum": 10
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "IntervalForecast",
+              "caption": "Vorhersage",
+              "suffix": "min",
+              "minimum": 10
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "IntervalWarnings",
+              "caption": "Warnungen / Radar",
+              "suffix": "min",
+              "minimum": 5
+            }
+          ]
+        },
+        {
+          "type": "CheckBox",
+          "name": "Archive",
+          "caption": "Wichtige Variablen im Archiv loggen"
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "type": "RowLayout",
+      "items": [
+        {
+          "type": "Button",
+          "caption": "Jetzt aktualisieren",
+          "onClick": "WPRO_Update($id);"
+        },
+        {
+          "type": "Button",
+          "caption": "Verbindung testen",
+          "onClick": "echo WPRO_TestConnection($id);"
+        },
+        {
+          "type": "Button",
+          "caption": "Statistik zurücksetzen",
+          "onClick": "WPRO_ResetStatistics($id);",
+          "confirm": "Statistik und Rekorde wirklich zurücksetzen?"
+        }
+      ]
+    }
+  ],
+  "status": [
+    {
+      "code": 102,
+      "icon": "active",
+      "caption": "Aktiv"
+    },
+    {
+      "code": 104,
+      "icon": "inactive",
+      "caption": "Inaktiv"
+    },
+    {
+      "code": 201,
+      "icon": "error",
+      "caption": "Kein Standort gesetzt"
+    },
+    {
+      "code": 202,
+      "icon": "error",
+      "caption": "Wetterdienst nicht erreichbar"
+    },
+    {
+      "code": 203,
+      "icon": "error",
+      "caption": "Eigene Station liefert keine aktuellen Daten"
+    }
+  ]
+}

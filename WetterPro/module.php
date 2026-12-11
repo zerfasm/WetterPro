@@ -1,0 +1,3225 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * WetterPro – Wettermodul für IP-Symcon
+ *
+ * Quellen: eigene Wetterstation (Variablen, WebHook im Ecowitt-/WU-Protokoll, Weather Underground PWS),
+ * Open-Meteo (Vorhersage, Luftqualität, Pollen, Klima), Bright Sky (DWD: Messstationen, MOSMIX, Warnungen, Radar),
+ * DWD Pollenflug-Gefahrenindex, optional OpenWeatherMap.
+ */
+class WetterPro extends IPSModule
+{
+    private const WEBHOOK_GUID = '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}';
+    private const ARCHIVE_GUID = '{43192F0B-135B-4CE7-A0A7-1475603F3060}';
+    private const LOCATION_GUID = '{45E97A63-F870-408A-B259-2933F7EABF74}';
+
+    private const VALUE_KEYS = ['Temperature', 'Humidity', 'Pressure', 'Wind', 'Rain', 'Radiation', 'UV', 'Condition'];
+    private const DEFAULT_SOURCES = [
+        'Temperature' => ['station', 'dwd'],
+        'Humidity'    => ['station', 'model'],
+        'Pressure'    => ['station', 'dwd'],
+        'Wind'        => ['station', 'model'],
+        'Rain'        => ['station', 'model'],
+        'Radiation'   => ['station', 'model'],
+        'UV'          => ['model', 'station'],
+        'Condition'   => ['model', 'dwd'],
+    ];
+    private const FEATURES = [
+        'F_Radar' => true, 'F_Nowcast' => true, 'F_Pollen' => true, 'F_UV' => true, 'F_AirQuality' => true, 'F_Dust' => true,
+        'F_SunMoon' => true, 'F_Frost' => true, 'F_Thunder' => true, 'F_Lightning' => false, 'F_Dewpoint' => true, 'F_Trend' => true,
+        'F_Climate' => true, 'F_Bio' => true, 'F_Migraine' => true, 'F_HeatCold' => true, 'F_Garden' => true, 'F_Snow' => true,
+        'F_LateFrost' => true, 'F_Heating' => true, 'F_Statistics' => true,
+    ];
+    private const POLLEN = ['Hasel', 'Erle', 'Esche', 'Birke', 'Graeser', 'Roggen', 'Beifuss', 'Ambrosia'];
+    private const POLLEN_NAMES = ['Hasel' => 'Hasel', 'Erle' => 'Erle', 'Esche' => 'Esche', 'Birke' => 'Birke', 'Graeser' => 'Gräser', 'Roggen' => 'Roggen', 'Beifuss' => 'Beifuß', 'Ambrosia' => 'Ambrosia'];
+    private const POLLEN_OM = ['Erle' => 'alder_pollen', 'Birke' => 'birch_pollen', 'Graeser' => 'grass_pollen', 'Beifuss' => 'mugwort_pollen', 'Ambrosia' => 'ragweed_pollen'];
+    private const RISK_TEXT = ['keine', 'gering', 'mäßig', 'hoch', 'sehr hoch'];
+    private $lightTheme = false;
+    private const WARN_COLORS = [0 => '#3fb950', 1 => '#ffeb3b', 2 => '#fb8c00', 3 => '#e53935', 4 => '#880e4f'];
+
+    // ------------------------------------------------------------------ Lifecycle
+
+    public function Create()
+    {
+        parent::Create();
+
+        $this->RegisterPropertyString('Location', '{"latitude":0,"longitude":0}');
+        $this->RegisterPropertyString('PlaceName', '');
+        $this->RegisterPropertyInteger('Elevation', 0);
+
+        $this->RegisterPropertyString('ForecastProvider', 'openmeteo');
+        $this->RegisterPropertyString('Model', 'best_match');
+        $this->RegisterPropertyString('FallbackProvider', 'brightsky');
+        $this->RegisterPropertyString('OWMKey', '');
+        $this->RegisterPropertyString('WUKey', '');
+        $this->RegisterPropertyString('MeteoblueKey', '');
+        $this->RegisterPropertyString('TomorrowKey', '');
+        $this->RegisterPropertyString('PirateKey', '');
+        $this->RegisterPropertyString('VisualCrossingKey', '');
+        $this->RegisterPropertyString('NetatmoClientID', '');
+        $this->RegisterPropertyString('NetatmoClientSecret', '');
+        $this->RegisterPropertyString('NetatmoRefreshToken', '');
+        $this->RegisterPropertyInteger('NetatmoRadius', 5);
+
+        $this->RegisterPropertyString('StationMode', 'variables');
+        $this->RegisterPropertyInteger('StaleMinutes', 15);
+        $this->RegisterPropertyString('WUStationID', '');
+        foreach (['Temperature', 'Humidity', 'Pressure', 'WindSpeed', 'WindGust', 'WindDir', 'RainRate', 'RainDay', 'Radiation', 'UV',
+            'LightningDist', 'LightningCount', 'IndoorTemp', 'IndoorHumidity'] as $v) {
+            $this->RegisterPropertyInteger('Var_' . $v, 0);
+        }
+        $this->RegisterPropertyBoolean('PressureIsAbsolute', false);
+        $this->RegisterPropertyString('WindUnit', 'kmh');
+
+        foreach (self::VALUE_KEYS as $k) {
+            $this->RegisterPropertyString('Src_' . $k, self::DEFAULT_SOURCES[$k][0]);
+            $this->RegisterPropertyString('Fb_' . $k, self::DEFAULT_SOURCES[$k][1]);
+        }
+        $this->RegisterPropertyBoolean('CheckPlausibility', true);
+
+        $this->RegisterPropertyInteger('ForecastDays', 7);
+        $this->RegisterPropertyBoolean('CreateDayVariables', true);
+        $this->RegisterPropertyString('Theme', 'dark');
+        $this->RegisterPropertyString('ImageStyle', 'a'); // a = 3D-Bilder, b = 3D-Bilder + Foto-Hintergrund
+        $this->RegisterPropertyString('PhotoFolder', '');
+
+        $this->RegisterPropertyBoolean('Warnings', true);
+        $this->RegisterPropertyString('WarnCellID', '');
+        $this->RegisterPropertyInteger('WarnMinLevel', 2);
+        $this->RegisterPropertyInteger('NotifyVisuID', 0);
+        $this->RegisterPropertyInteger('NotifySMTPID', 0);
+        $this->RegisterPropertyInteger('EventScriptID', 0);
+
+        foreach (self::FEATURES as $f => $def) {
+            $this->RegisterPropertyBoolean($f, $def);
+        }
+        $this->RegisterPropertyString('PollenSource', 'dwd');
+        $this->RegisterPropertyInteger('PollenRegion', 92);
+        foreach (self::POLLEN as $p) {
+            $this->RegisterPropertyBoolean('P_' . $p, true);
+        }
+
+        $this->RegisterPropertyBoolean('A_Storm', true);
+        $this->RegisterPropertyInteger('A_StormGust', 50);
+        $this->RegisterPropertyBoolean('A_Shading', true);
+        $this->RegisterPropertyInteger('A_ShadingRadiation', 300);
+        $this->RegisterPropertyInteger('A_ShadingMinTemp', 0);
+        $this->RegisterPropertyString('Facades', '[{"Name":"Süd","AzFrom":135,"AzTo":225,"MinEl":10}]');
+        $this->RegisterPropertyBoolean('A_Irrigation', true);
+        $this->RegisterPropertyFloat('A_IrrigationDeficit', 3.0);
+        $this->RegisterPropertyInteger('A_IrrigationMinPerMm', 3);
+        $this->RegisterPropertyBoolean('A_Frost', true);
+        $this->RegisterPropertyFloat('A_FrostTemp', 1.0);
+        $this->RegisterPropertyBoolean('A_Ice', true);
+        $this->RegisterPropertyBoolean('A_RainWarn', true);
+        $this->RegisterPropertyInteger('A_RainWarnMinutes', 15);
+        $this->RegisterPropertyBoolean('A_Ventilation', true);
+        $this->RegisterPropertyFloat('HeatingIndoor', 20.0);
+        $this->RegisterPropertyFloat('HeatingLimit', 15.0);
+
+        $this->RegisterPropertyInteger('IntervalStation', 60);
+        $this->RegisterPropertyInteger('IntervalForecast', 30);
+        $this->RegisterPropertyInteger('IntervalWarnings', 5);
+        $this->RegisterPropertyBoolean('Archive', true);
+
+        $this->RegisterAttributeString('Climate', '');
+        $this->RegisterAttributeInteger('ClimateTry', 0);
+        $this->RegisterAttributeString('Stats', '{}');
+        $this->RegisterAttributeString('History', '[]');
+        $this->RegisterAttributeString('Hook', '{}');
+        $this->RegisterAttributeString('AlertIds', '[]');
+        $this->RegisterAttributeString('Edges', '{}');
+        $this->RegisterAttributeInteger('DisplayDays', 0);
+        $this->RegisterAttributeString('LastTheme', '');
+        $this->RegisterAttributeString('NetatmoToken', '{}');
+
+        $this->RegisterTimer('StationTimer', 0, 'WPRO_UpdateStation($_IPS[\'TARGET\']);');
+        $this->RegisterTimer('ForecastTimer', 0, 'WPRO_UpdateForecast($_IPS[\'TARGET\']);');
+        $this->RegisterTimer('WarnTimer', 0, 'WPRO_UpdateWarnings($_IPS[\'TARGET\']);');
+
+        if (method_exists($this, 'SetVisualizationType')) {
+            $this->SetVisualizationType(1);
+        }
+    }
+
+    public function ApplyChanges()
+    {
+        parent::ApplyChanges();
+        $this->RegisterMessage(0, IPS_KERNELMESSAGE);
+
+        $this->CreateProfiles();
+        $this->MaintainAllVariables();
+        $this->EnableAction('Design');
+        // Geänderte Voreinstellung im Formular übernehmen, sonst gilt die Auswahl aus der Visualisierung
+        $theme = $this->ReadPropertyString('Theme');
+        if ($this->ReadAttributeString('LastTheme') !== $theme) {
+            $this->SetValue('Design', ['dark' => 0, 'light' => 1, 'auto' => 2][$theme] ?? 0);
+            $this->WriteAttributeString('LastTheme', $theme);
+        }
+
+        if ($this->ReadPropertyString('StationMode') == 'webhook') {
+            $this->RegisterWebHook('/hook/wetterpro' . $this->InstanceID);
+        }
+
+        if ($this->GetLatLon() === null) {
+            $this->SetStatus(201);
+            $this->SetTimerInterval('StationTimer', 0);
+            $this->SetTimerInterval('ForecastTimer', 0);
+            $this->SetTimerInterval('WarnTimer', 0);
+            return;
+        }
+        $this->SetStatus(102);
+        $this->SetTimerInterval('StationTimer', max(10, $this->ReadPropertyInteger('IntervalStation')) * 1000);
+        $this->SetTimerInterval('ForecastTimer', max(10, $this->ReadPropertyInteger('IntervalForecast')) * 60000);
+        $this->SetTimerInterval('WarnTimer', max(5, $this->ReadPropertyInteger('IntervalWarnings')) * 60000);
+
+        if (IPS_GetKernelRunlevel() == KR_READY) {
+            $this->Update();
+        }
+    }
+
+    public function MessageSink($TimeStamp, $SenderID, $Message, $Data)
+    {
+        if ($Message == IPS_KERNELMESSAGE && $Data[0] == KR_READY && $this->GetLatLon() !== null) {
+            $this->Update();
+        }
+    }
+
+    public function GetConfigurationForm()
+    {
+        $form = file_get_contents(__DIR__ . '/form.json');
+        return str_replace('<InstanzID>', (string) $this->InstanceID, $form);
+    }
+
+    public function RequestAction($Ident, $Value)
+    {
+        switch ($Ident) {
+            case 'DisplayDays':
+                $this->WriteAttributeInteger('DisplayDays', max(1, min(16, (int) $Value)));
+                $this->Refresh(false);
+                break;
+            case 'Design':
+                $this->SetValue('Design', max(0, min(2, (int) $Value)));
+                $this->Refresh(false);
+                break;
+            case 'Update':
+                $this->Update();
+                break;
+            default:
+                throw new Exception('Ungültiger Ident: ' . $Ident);
+        }
+    }
+
+    public function GetVisualizationTile()
+    {
+        $html = $this->GetBuffer('HTML');
+        if ($html === '') {
+            $html = '<div style="padding:20px;font-family:sans-serif">Wetterdaten werden geladen …</div>';
+        }
+        return '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>'
+            . '<body style="margin:0;background:transparent"><div id="wpro">' . $html . '</div><script>'
+            . 'function handleMessage(d){var h=d;try{var o=JSON.parse(d);if(o&&o.html!==undefined){h=o.html;}}catch(e){}document.getElementById("wpro").innerHTML=h;}'
+            . 'function wproTheme(n){if(typeof requestAction==="function"){requestAction("Design",n);}}'
+            . 'function wproDays(n){if(typeof requestAction==="function"){requestAction("DisplayDays",n);}}'
+            . '</script></body></html>';
+    }
+
+    // ------------------------------------------------------------------ Öffentliche Funktionen
+
+    public function Update()
+    {
+        $this->UpdateForecast();
+        $this->UpdateWarnings();
+        $this->UpdateStation();
+    }
+
+    public function UpdateStation()
+    {
+        $ll = $this->GetLatLon();
+        if ($ll === null) {
+            return;
+        }
+        $last = (int) $this->GetBuffer('DWDCurTime');
+        if (time() - $last > 600 && $this->NeedsDwdCurrent()) {
+            $j = $this->HttpGetJson('https://api.brightsky.dev/current_weather?lat=' . $ll[0] . '&lon=' . $ll[1] . '&tz=' . urlencode(date_default_timezone_get()));
+            if (isset($j['weather'])) {
+                $this->SetBuffer('DWDCur', json_encode(['w' => $j['weather'], 's' => $j['sources'][0] ?? null]));
+                $this->SetBuffer('DWDCurTime', (string) time());
+            }
+        }
+        if ($this->ReadPropertyString('StationMode') == 'wu') {
+            $this->FetchWUStation();
+        }
+        $this->FetchNetatmo($ll[0], $ll[1]);
+        $this->Refresh(true);
+    }
+
+    public function UpdateForecast()
+    {
+        $ll = $this->GetLatLon();
+        if ($ll === null) {
+            return;
+        }
+        [$lat, $lon] = $ll;
+        $ok = true;
+
+        $om = $this->FetchOpenMeteo($lat, $lon);
+        if ($om !== null) {
+            $this->SetBuffer('OM', json_encode($om));
+        } else {
+            $ok = false;
+        }
+
+        $days = $this->FetchDaily($this->ReadPropertyString('ForecastProvider'), $lat, $lon, $om);
+        $used = $this->ReadPropertyString('ForecastProvider');
+        if ($days === null && $this->ReadPropertyString('FallbackProvider') != 'none') {
+            $used = $this->ReadPropertyString('FallbackProvider');
+            $days = $this->FetchDaily($used, $lat, $lon, $om);
+        }
+        if ($days !== null) {
+            $this->SetBuffer('FC', json_encode(['provider' => $used, 'days' => $days]));
+        }
+        foreach (array_intersect($this->NeededSources(), self::KEY_PROVIDERS) as $p) {
+            $this->FetchProvider($p, $lat, $lon);
+        }
+
+        if ($this->Feat('F_AirQuality') || $this->Feat('F_Dust') || ($this->Feat('F_Pollen') && $this->ReadPropertyString('PollenSource') == 'openmeteo')) {
+            $aq = $this->HttpGetJson('https://air-quality-api.open-meteo.com/v1/air-quality?latitude=' . $lat . '&longitude=' . $lon
+                . '&timezone=auto&forecast_days=4&current=european_aqi,pm10,pm2_5,nitrogen_dioxide,ozone,dust,uv_index'
+                . '&hourly=dust,european_aqi,' . implode(',', self::POLLEN_OM));
+            if ($aq !== null) {
+                $this->SetBuffer('AQ', json_encode($aq));
+            }
+        }
+        if ($this->Feat('F_Pollen') && $this->ReadPropertyString('PollenSource') == 'dwd') {
+            $this->FetchDwdPollen();
+        }
+        if ($this->Feat('F_Climate')) {
+            $this->FetchClimate($lat, $lon);
+        }
+        if (!$ok && $days === null) {
+            $this->SetStatus(202);
+        } elseif ($this->GetStatus() == 202) {
+            $this->SetStatus(102);
+        }
+        $this->Refresh(false);
+    }
+
+    public function UpdateWarnings()
+    {
+        $ll = $this->GetLatLon();
+        if ($ll === null) {
+            return;
+        }
+        [$lat, $lon] = $ll;
+        $tz = urlencode(date_default_timezone_get());
+        if ($this->ReadPropertyBoolean('Warnings')) {
+            $cell = trim($this->ReadPropertyString('WarnCellID'));
+            $url = 'https://api.brightsky.dev/alerts?tz=' . $tz . ($cell !== '' ? '&warn_cell_id=' . urlencode($cell) : '&lat=' . $lat . '&lon=' . $lon);
+            $j = $this->HttpGetJson($url);
+            if (isset($j['alerts'])) {
+                $this->SetBuffer('Alerts', json_encode(['alerts' => $j['alerts'], 'location' => $j['location'] ?? null]));
+                $this->ProcessAlerts($j['alerts']);
+            }
+        }
+        if ($this->Feat('F_Radar') || $this->Feat('F_Nowcast')) {
+            $j = $this->HttpGetJson('https://api.brightsky.dev/radar?lat=' . $lat . '&lon=' . $lon . '&distance=25000&format=plain&tz=' . $tz, 25);
+            if (isset($j['radar'])) {
+                $this->SetBuffer('Radar', json_encode($this->SummarizeRadar($j)));
+            }
+        }
+        $this->Refresh(false);
+    }
+
+    public function TestConnection(): string
+    {
+        $ll = $this->GetLatLon();
+        if ($ll === null) {
+            return 'Kein Standort gesetzt.';
+        }
+        [$lat, $lon] = $ll;
+        $out = [];
+        $tests = [
+            'Open-Meteo Vorhersage' => 'https://api.open-meteo.com/v1/forecast?latitude=' . $lat . '&longitude=' . $lon . '&current=temperature_2m',
+            'Open-Meteo Luftqualität' => 'https://air-quality-api.open-meteo.com/v1/air-quality?latitude=' . $lat . '&longitude=' . $lon . '&current=european_aqi',
+            'Bright Sky (DWD)' => 'https://api.brightsky.dev/current_weather?lat=' . $lat . '&lon=' . $lon,
+            'DWD Pollenflug' => 'https://opendata.dwd.de/climate_environment/health/alerts/s31fg.json',
+        ];
+        foreach ($tests as $name => $url) {
+            $out[] = $name . ': ' . ($this->HttpGetJson($url) !== null ? 'OK' : 'FEHLER');
+        }
+        if ($this->ReadPropertyString('OWMKey') !== '') {
+            $out[] = 'OpenWeatherMap: ' . ($this->HttpGetJson('https://api.openweathermap.org/data/3.0/onecall?lat=' . $lat . '&lon=' . $lon . '&exclude=minutely,hourly,daily&appid=' . urlencode($this->ReadPropertyString('OWMKey'))) !== null ? 'OK' : 'FEHLER');
+        }
+        $st = $this->ReadStation();
+        $out[] = 'Eigene Station: ' . ($st['temp'] !== null ? 'OK (' . $this->Fmt($st['temp'], 1) . ' °C)' : 'keine aktuellen Daten');
+        return implode("\n", $out);
+    }
+
+    public function ResetStatistics()
+    {
+        $this->WriteAttributeString('Stats', '{}');
+        $this->Refresh(false);
+    }
+
+    // ------------------------------------------------------------------ WebHook
+
+    protected function ProcessHookData()
+    {
+        $p = array_merge($_GET, $_POST);
+        if (count($p) == 0) {
+            echo 'WetterPro WebHook';
+            return;
+        }
+        $f = function ($k) use ($p) {
+            return isset($p[$k]) && is_numeric($p[$k]) ? (float) $p[$k] : null;
+        };
+        $fToC = function ($v) {
+            return $v === null ? null : ($v - 32) * 5 / 9;
+        };
+        $mph = function ($v) {
+            return $v === null ? null : $v * 1.609344;
+        };
+        $inch = function ($v) {
+            return $v === null ? null : $v * 25.4;
+        };
+        $inHg = function ($v) {
+            return $v === null ? null : $v * 33.8639;
+        };
+        $d = [
+            'ts'    => time(),
+            'temp'  => $fToC($f('tempf')),
+            'hum'   => $f('humidity'),
+            'press' => $inHg($f('baromrelin') ?? $f('baromin')),
+            'wind'  => $mph($f('windspeedmph')),
+            'gust'  => $mph($f('windgustmph')),
+            'dir'   => $f('winddir'),
+            'rainRate' => $inch($f('rainratein') ?? $f('rainin')),
+            'rainDay'  => $inch($f('dailyrainin')),
+            'rad'   => $f('solarradiation'),
+            'uv'    => $f('uv') ?? $f('UV'),
+            'inTemp' => $fToC($f('tempinf') ?? $f('indoortempf')),
+            'inHum' => $f('humidityin') ?? $f('indoorhumidity'),
+            'lDist' => $f('lightning'),
+            'lCount' => $f('lightning_num'),
+        ];
+        $this->WriteAttributeString('Hook', json_encode($d));
+        $this->SendDebug('WebHook', json_encode($d), 0);
+        echo 'success';
+        $this->Refresh(true);
+    }
+
+    private function RegisterWebHook(string $hook)
+    {
+        $ids = IPS_GetInstanceListByModuleID(self::WEBHOOK_GUID);
+        if (count($ids) == 0) {
+            return;
+        }
+        $hooks = json_decode(IPS_GetProperty($ids[0], 'Hooks'), true) ?: [];
+        foreach ($hooks as $h) {
+            if ($h['Hook'] == $hook) {
+                if ($h['TargetID'] == $this->InstanceID) {
+                    return;
+                }
+            }
+        }
+        $hooks = array_values(array_filter($hooks, function ($h) use ($hook) {
+            return $h['Hook'] != $hook;
+        }));
+        $hooks[] = ['Hook' => $hook, 'TargetID' => $this->InstanceID];
+        IPS_SetProperty($ids[0], 'Hooks', json_encode($hooks));
+        IPS_ApplyChanges($ids[0]);
+    }
+
+    // ------------------------------------------------------------------ Datenabruf
+
+    protected function HttpGetJson(string $url, int $timeout = 15, array $headers = [], ?array $post = null): ?array
+    {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => $timeout,
+            CURLOPT_CONNECTTIMEOUT => 8,
+            CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_ENCODING       => '',
+            CURLOPT_USERAGENT      => 'IP-Symcon WetterPro/1.1',
+            CURLOPT_HTTPHEADER     => $headers,
+        ]);
+        if ($post !== null) {
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($post));
+        }
+        $res = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        $safeUrl = preg_replace(['/(appid|apikey|key)=[^&]+/i', '#/forecast/[^/]+/#'], ['$1=***', '/forecast/***/'], $url);
+        if ($res === false || $code >= 400) {
+            $this->SendDebug('HTTP-Fehler', $code . ' ' . $err . ' ' . $safeUrl, 0);
+            return null;
+        }
+        $this->SendDebug('HTTP', $code . ' ' . $safeUrl . ' (' . strlen((string) $res) . ' Bytes)', 0);
+        $j = json_decode((string) $res, true);
+        return is_array($j) ? $j : null;
+    }
+
+    private function FetchOpenMeteo(float $lat, float $lon): ?array
+    {
+        $url = 'https://api.open-meteo.com/v1/forecast?latitude=' . $lat . '&longitude=' . $lon . '&timezone=auto&past_days=1&forecast_days=16'
+            . '&models=' . urlencode($this->ReadPropertyString('Model'))
+            . '&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,shortwave_radiation'
+            . '&hourly=temperature_2m,relative_humidity_2m,dew_point_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,pressure_msl,cloud_cover,visibility,wind_gusts_10m,shortwave_radiation,uv_index,cape,freezing_level_height,snow_depth,soil_temperature_0cm,soil_moisture_0_to_1cm'
+            . '&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,sunrise,sunset,daylight_duration,sunshine_duration,uv_index_max,precipitation_sum,precipitation_probability_max,snowfall_sum,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,et0_fao_evapotranspiration';
+        if ($this->ReadPropertyInteger('Elevation') > 0) {
+            $url .= '&elevation=' . $this->ReadPropertyInteger('Elevation');
+        }
+        $j = $this->HttpGetJson($url, 20);
+        return isset($j['daily']['time']) ? $j : null;
+    }
+
+    private function FetchDaily(string $provider, float $lat, float $lon, ?array $om): ?array
+    {
+        switch ($provider) {
+            case 'openmeteo':
+                return $om !== null ? $this->NormalizeOpenMeteoDaily($om) : null;
+            case 'brightsky':
+                return $this->FetchBrightSkyDaily($lat, $lon);
+        }
+        if (in_array($provider, self::KEY_PROVIDERS)) {
+            $r = $this->FetchProvider($provider, $lat, $lon);
+            if (!isset($r['days'])) {
+                return null;
+            }
+            $today = date('Y-m-d');
+            return array_values(array_filter($r['days'], function ($d) use ($today) {
+                return $d['date'] >= $today && $d['tmax'] !== null;
+            }));
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------------ Weitere Anbieter (API-Key)
+
+    private const KEY_PROVIDERS = ['owm', 'meteoblue', 'tomorrow', 'pirate', 'visualcrossing'];
+
+    /** Welche Anbieter werden für Vorhersage oder als Quelle je Wert gebraucht? */
+    private function NeededSources(): array
+    {
+        $need = [$this->ReadPropertyString('ForecastProvider'), $this->ReadPropertyString('FallbackProvider')];
+        foreach (self::VALUE_KEYS as $k) {
+            $need[] = $this->ReadPropertyString('Src_' . $k);
+            $need[] = $this->ReadPropertyString('Fb_' . $k);
+        }
+        if (in_array('max', $need)) {
+            $need = array_merge($need, self::KEY_PROVIDERS, ['netatmo_public']);
+        }
+        return array_values(array_unique($need));
+    }
+
+    private function ProviderKey(string $p): string
+    {
+        $prop = ['owm' => 'OWMKey', 'meteoblue' => 'MeteoblueKey', 'tomorrow' => 'TomorrowKey', 'pirate' => 'PirateKey', 'visualcrossing' => 'VisualCrossingKey'][$p] ?? '';
+        return $prop !== '' ? trim($this->ReadPropertyString($prop)) : '';
+    }
+
+    /** Ruft einen Anbieter mit API-Key ab und speichert aktuelle Werte + Tagesvorhersage. */
+    private function FetchProvider(string $p, float $lat, float $lon): ?array
+    {
+        $cached = json_decode($this->GetBuffer('PV_' . $p), true);
+        if (is_array($cached) && time() - $cached['ts'] < 120) {
+            return $cached;
+        }
+        $key = $this->ProviderKey($p);
+        if ($key === '') {
+            return null;
+        }
+        $r = null;
+        switch ($p) {
+            case 'owm':
+                $r = $this->FetchOwm($lat, $lon, $key);
+                break;
+            case 'meteoblue':
+                $r = $this->FetchMeteoblue($lat, $lon, $key);
+                break;
+            case 'tomorrow':
+                $r = $this->FetchTomorrow($lat, $lon, $key);
+                break;
+            case 'pirate':
+                $r = $this->FetchPirate($lat, $lon, $key);
+                break;
+            case 'visualcrossing':
+                $r = $this->FetchVisualCrossing($lat, $lon, $key);
+                break;
+        }
+        if ($r !== null) {
+            $r['ts'] = time();
+            $this->SetBuffer('PV_' . $p, json_encode($r));
+        }
+        return $r;
+    }
+
+    private function ReadProviderCurrent(string $p): array
+    {
+        $j = json_decode($this->GetBuffer('PV_' . $p), true);
+        if (!isset($j['current'])) {
+            return [];
+        }
+        $c = $j['current'];
+        if (time() - $j['ts'] > 3 * max(10, $this->ReadPropertyInteger('IntervalForecast')) * 60) {
+            $c['stale'] = true;
+        }
+        return $c;
+    }
+
+    private function Day(string $date, $code, $tmax, $tmin, $rain, $prob, $wind, $gust, $dir, $uv, $snow = null): array
+    {
+        return ['date' => $date, 'code' => (int) $code, 'tmax' => $tmax === null ? null : round((float) $tmax, 1), 'tmin' => $tmin === null ? null : round((float) $tmin, 1),
+            'rain' => $rain === null ? null : round((float) $rain, 1), 'prob' => $prob === null ? null : (int) round((float) $prob),
+            'wind' => $wind === null ? null : round((float) $wind), 'gust' => $gust === null ? null : round((float) $gust),
+            'dir' => $dir, 'uv' => $uv, 'snow' => $snow, 'et0' => null, 'sun' => null];
+    }
+
+    private function FetchOwm(float $lat, float $lon, string $key): ?array
+    {
+        $j = $this->HttpGetJson('https://api.openweathermap.org/data/3.0/onecall?lat=' . $lat . '&lon=' . $lon . '&units=metric&lang=de&exclude=minutely,hourly,alerts&appid=' . urlencode($key));
+        if (!isset($j['daily'])) {
+            return null;
+        }
+        $days = [];
+        foreach ($j['daily'] as $d) {
+            $days[] = $this->Day(date('Y-m-d', (int) $d['dt']), $this->OwmToWmo((int) ($d['weather'][0]['id'] ?? 803)), $d['temp']['max'], $d['temp']['min'],
+                (float) ($d['rain'] ?? 0) + (float) ($d['snow'] ?? 0), ($d['pop'] ?? 0) * 100, $d['wind_speed'] * 3.6, ($d['wind_gust'] ?? $d['wind_speed']) * 3.6,
+                $d['wind_deg'] ?? null, $d['uvi'] ?? null, $d['snow'] ?? null);
+        }
+        $c = $j['current'] ?? [];
+        $cur = [
+            'ts' => (int) ($c['dt'] ?? time()), 'temp' => $c['temp'] ?? null, 'hum' => $c['humidity'] ?? null, 'press' => $c['pressure'] ?? null,
+            'wind' => isset($c['wind_speed']) ? $c['wind_speed'] * 3.6 : null, 'gust' => isset($c['wind_gust']) ? $c['wind_gust'] * 3.6 : null, 'dir' => $c['wind_deg'] ?? null,
+            'rainRate' => (float) ($c['rain']['1h'] ?? 0), 'rainDay' => null, 'rad' => null, 'uv' => $c['uvi'] ?? null,
+            'code' => isset($c['weather'][0]['id']) ? $this->OwmToWmo((int) $c['weather'][0]['id']) : null,
+        ];
+        return ['current' => $cur, 'days' => $days];
+    }
+
+    private function FetchMeteoblue(float $lat, float $lon, string $key): ?array
+    {
+        $url = 'https://my.meteoblue.com/packages/basic-1h_basic-day?apikey=' . urlencode($key) . '&lat=' . $lat . '&lon=' . $lon
+            . '&format=json&windspeed=kmh&tz=' . urlencode(date_default_timezone_get());
+        if ($this->ReadPropertyInteger('Elevation') > 0) {
+            $url .= '&asl=' . $this->ReadPropertyInteger('Elevation');
+        }
+        $j = $this->HttpGetJson($url, 20);
+        if (!isset($j['data_day']['time'])) {
+            return null;
+        }
+        $d = $j['data_day'];
+        $days = [];
+        foreach ($d['time'] as $i => $date) {
+            $days[] = $this->Day(substr($date, 0, 10), $this->MeteoblueDayToWmo((int) $d['pictocode'][$i]), $d['temperature_max'][$i], $d['temperature_min'][$i],
+                $d['precipitation'][$i], $d['precipitation_probability'][$i] ?? null, $d['windspeed_max'][$i] ?? null, null, $d['winddirection'][$i] ?? null, $d['uvindex'][$i] ?? null);
+        }
+        $cur = [];
+        $h = $j['data_1h'] ?? null;
+        if ($h !== null) {
+            $key = date('Y-m-d H:00');
+            $i = array_search($key, $h['time']);
+            if ($i !== false) {
+                $cur = [
+                    'ts' => time(), 'temp' => $h['temperature'][$i], 'hum' => $h['relativehumidity'][$i] ?? null, 'press' => $h['sealevelpressure'][$i] ?? null,
+                    'wind' => $h['windspeed'][$i] ?? null, 'gust' => null, 'dir' => $h['winddirection'][$i] ?? null, 'rainRate' => $h['precipitation'][$i] ?? null,
+                    'rainDay' => null, 'rad' => null, 'uv' => $h['uvindex'][$i] ?? null, 'code' => isset($h['pictocode'][$i]) ? $this->MeteoblueHourToWmo((int) $h['pictocode'][$i]) : null,
+                ];
+            }
+        }
+        return ['current' => $cur, 'days' => $days];
+    }
+
+    private function MeteoblueDayToWmo(int $p): int
+    {
+        return [1 => 0, 2 => 1, 3 => 2, 4 => 3, 5 => 45, 6 => 63, 7 => 80, 8 => 95, 9 => 73, 10 => 85, 11 => 68, 12 => 61, 13 => 71, 14 => 63, 15 => 73, 16 => 61, 17 => 71][$p] ?? 3;
+    }
+
+    private function MeteoblueHourToWmo(int $p): int
+    {
+        if ($p <= 3) {
+            return 0;
+        }
+        if ($p <= 6) {
+            return 1;
+        }
+        if ($p <= 9) {
+            return 2;
+        }
+        if ($p <= 12) {
+            return 3;
+        }
+        if ($p <= 18) {
+            return 45;
+        }
+        return [19 => 3, 20 => 3, 21 => 3, 22 => 3, 23 => 63, 24 => 73, 25 => 65, 26 => 75, 27 => 95, 28 => 95, 29 => 75, 30 => 95, 31 => 80, 32 => 85, 33 => 61, 34 => 71, 35 => 68][$p] ?? 3;
+    }
+
+    private function FetchTomorrow(float $lat, float $lon, string $key): ?array
+    {
+        $loc = $lat . ',' . $lon;
+        $j = $this->HttpGetJson('https://api.tomorrow.io/v4/weather/forecast?location=' . $loc . '&timesteps=1d&units=metric&apikey=' . urlencode($key), 20);
+        if (!isset($j['timelines']['daily'])) {
+            return null;
+        }
+        $days = [];
+        foreach ($j['timelines']['daily'] as $d) {
+            $v = $d['values'];
+            $days[] = $this->Day(date('Y-m-d', strtotime($d['time'])), $this->TomorrowToWmo((int) ($v['weatherCodeMax'] ?? 1001)), $v['temperatureMax'] ?? null, $v['temperatureMin'] ?? null,
+                (float) ($v['rainAccumulationSum'] ?? 0) + (float) ($v['snowAccumulationSum'] ?? 0) / 10, $v['precipitationProbabilityMax'] ?? ($v['precipitationProbabilityAvg'] ?? null),
+                isset($v['windSpeedMax']) ? $v['windSpeedMax'] * 3.6 : null, isset($v['windGustMax']) ? $v['windGustMax'] * 3.6 : null, $v['windDirectionAvg'] ?? null, $v['uvIndexMax'] ?? null,
+                $v['snowAccumulationSum'] ?? null);
+        }
+        $cur = [];
+        $r = $this->HttpGetJson('https://api.tomorrow.io/v4/weather/realtime?location=' . $loc . '&units=metric&apikey=' . urlencode($key));
+        if (isset($r['data']['values'])) {
+            $v = $r['data']['values'];
+            $cur = [
+                'ts' => isset($r['data']['time']) ? strtotime($r['data']['time']) : time(), 'temp' => $v['temperature'] ?? null, 'hum' => $v['humidity'] ?? null,
+                'press' => $v['pressureSeaLevel'] ?? ($v['pressureSurfaceLevel'] ?? null), 'wind' => isset($v['windSpeed']) ? $v['windSpeed'] * 3.6 : null,
+                'gust' => isset($v['windGust']) ? $v['windGust'] * 3.6 : null, 'dir' => $v['windDirection'] ?? null, 'rainRate' => $v['precipitationIntensity'] ?? ($v['rainIntensity'] ?? null),
+                'rainDay' => null, 'rad' => null, 'uv' => $v['uvIndex'] ?? null, 'code' => isset($v['weatherCode']) ? $this->TomorrowToWmo((int) $v['weatherCode']) : null,
+            ];
+        }
+        return ['current' => $cur, 'days' => $days];
+    }
+
+    private function TomorrowToWmo(int $c): int
+    {
+        return [1000 => 0, 1100 => 1, 1101 => 2, 1102 => 3, 1001 => 3, 2000 => 45, 2100 => 45, 4000 => 53, 4001 => 63, 4200 => 61, 4201 => 65,
+            5000 => 73, 5001 => 71, 5100 => 71, 5101 => 75, 6000 => 56, 6001 => 66, 6200 => 66, 6201 => 67, 7000 => 68, 7101 => 68, 7102 => 68, 8000 => 95][$c] ?? 3;
+    }
+
+    private function FetchPirate(float $lat, float $lon, string $key): ?array
+    {
+        $j = $this->HttpGetJson('https://api.pirateweather.net/forecast/' . rawurlencode($key) . '/' . $lat . ',' . $lon . '?units=si&exclude=minutely,hourly,alerts', 20);
+        if (!isset($j['daily']['data'])) {
+            return null;
+        }
+        $days = [];
+        foreach ($j['daily']['data'] as $d) {
+            // precipIntensity in mm/h (Tagesmittel) -> Tagessumme; precipAccumulation ist in cm
+            $rain = isset($d['liquidAccumulation']) ? (float) $d['liquidAccumulation'] * 10 : (isset($d['precipIntensity']) ? (float) $d['precipIntensity'] * 24 : null);
+            $days[] = $this->Day(date('Y-m-d', (int) $d['time']), $this->IconToWmo($d['icon'] ?? 'cloudy', (float) $rain), $d['temperatureHigh'] ?? ($d['temperatureMax'] ?? null),
+                $d['temperatureLow'] ?? ($d['temperatureMin'] ?? null), $rain, isset($d['precipProbability']) ? $d['precipProbability'] * 100 : null,
+                isset($d['windSpeed']) ? $d['windSpeed'] * 3.6 : null, isset($d['windGust']) ? $d['windGust'] * 3.6 : null, $d['windBearing'] ?? null, $d['uvIndex'] ?? null,
+                isset($d['snowAccumulation']) ? $d['snowAccumulation'] : null);
+        }
+        $c = $j['currently'] ?? [];
+        $cur = [
+            'ts' => (int) ($c['time'] ?? time()), 'temp' => $c['temperature'] ?? null, 'hum' => isset($c['humidity']) ? $c['humidity'] * 100 : null, 'press' => $c['pressure'] ?? null,
+            'wind' => isset($c['windSpeed']) ? $c['windSpeed'] * 3.6 : null, 'gust' => isset($c['windGust']) ? $c['windGust'] * 3.6 : null, 'dir' => $c['windBearing'] ?? null,
+            'rainRate' => $c['precipIntensity'] ?? null, 'rainDay' => null, 'rad' => null, 'uv' => $c['uvIndex'] ?? null,
+            'code' => isset($c['icon']) ? $this->IconToWmo($c['icon'], (float) ($c['precipIntensity'] ?? 0) * 24) : null,
+        ];
+        return ['current' => $cur, 'days' => $days];
+    }
+
+    private function FetchVisualCrossing(float $lat, float $lon, string $key): ?array
+    {
+        $j = $this->HttpGetJson('https://weather.visualcrossing.com/VisualCrossingWebServices/rest/services/timeline/' . $lat . ',' . $lon
+            . '?unitGroup=metric&include=days,current&iconSet=icons2&lang=de&contentType=json&key=' . urlencode($key), 20);
+        if (!isset($j['days'])) {
+            return null;
+        }
+        $days = [];
+        foreach ($j['days'] as $d) {
+            $days[] = $this->Day($d['datetime'], $this->IconToWmo($d['icon'] ?? 'cloudy', (float) ($d['precip'] ?? 0)), $d['tempmax'] ?? null, $d['tempmin'] ?? null,
+                $d['precip'] ?? null, $d['precipprob'] ?? null, $d['windspeed'] ?? null, $d['windgust'] ?? null, $d['winddir'] ?? null, $d['uvindex'] ?? null, $d['snow'] ?? null);
+        }
+        $c = $j['currentConditions'] ?? [];
+        $cur = [
+            'ts' => (int) ($c['datetimeEpoch'] ?? time()), 'temp' => $c['temp'] ?? null, 'hum' => $c['humidity'] ?? null, 'press' => $c['pressure'] ?? null,
+            'wind' => $c['windspeed'] ?? null, 'gust' => $c['windgust'] ?? null, 'dir' => $c['winddir'] ?? null, 'rainRate' => $c['precip'] ?? null,
+            'rainDay' => $j['days'][0]['precip'] ?? null, 'rad' => $c['solarradiation'] ?? null, 'uv' => $c['uvindex'] ?? null,
+            'code' => isset($c['icon']) ? $this->IconToWmo($c['icon'], (float) ($c['precip'] ?? 0)) : null,
+        ];
+        return ['current' => $cur, 'days' => $days];
+    }
+
+    /** Icon-Namen im Dark-Sky-Stil (Pirate Weather, Visual Crossing) */
+    private function IconToWmo(string $icon, float $rain = 0): int
+    {
+        if (strpos($icon, 'thunder') !== false) {
+            return 95;
+        }
+        if (strpos($icon, 'snow-showers') !== false) {
+            return 85;
+        }
+        if (strpos($icon, 'showers') !== false) {
+            return 81;
+        }
+        return $this->BrightSkyIconToWmo($icon, $rain, 50);
+    }
+
+    // ------------------------------------------------------------------ Netatmo
+
+    private function NetatmoToken(): ?string
+    {
+        $cid = trim($this->ReadPropertyString('NetatmoClientID'));
+        $sec = trim($this->ReadPropertyString('NetatmoClientSecret'));
+        if ($cid === '' || $sec === '') {
+            return null;
+        }
+        $t = json_decode($this->ReadAttributeString('NetatmoToken'), true) ?: [];
+        $propRT = trim($this->ReadPropertyString('NetatmoRefreshToken'));
+        if ($propRT !== '' && ($t['seed'] ?? '') !== $propRT) {
+            // neuer Refresh-Token im Formular eingetragen
+            $t = ['seed' => $propRT, 'refresh' => $propRT, 'access' => '', 'expires' => 0];
+        }
+        if (($t['access'] ?? '') !== '' && $t['expires'] > time() + 60) {
+            return $t['access'];
+        }
+        if (($t['refresh'] ?? '') === '') {
+            return null;
+        }
+        $r = $this->HttpGetJson('https://api.netatmo.com/oauth2/token', 15, [], [
+            'grant_type' => 'refresh_token', 'refresh_token' => $t['refresh'], 'client_id' => $cid, 'client_secret' => $sec,
+        ]);
+        if (!isset($r['access_token'])) {
+            $this->SendDebug('Netatmo', 'Token-Erneuerung fehlgeschlagen', 0);
+            return null;
+        }
+        $t['access'] = $r['access_token'];
+        $t['refresh'] = $r['refresh_token'] ?? $t['refresh'];
+        $t['expires'] = time() + (int) ($r['expires_in'] ?? 10800);
+        $this->WriteAttributeString('NetatmoToken', json_encode($t));
+        return $t['access'];
+    }
+
+    private function FetchNetatmo(float $lat, float $lon)
+    {
+        if (time() - (int) $this->GetBuffer('NetatmoTime') < 300) {
+            return;
+        }
+        $own = $this->ReadPropertyString('StationMode') == 'netatmo';
+        $pub = in_array('netatmo_public', $this->NeededSources());
+        if (!$own && !$pub) {
+            return;
+        }
+        $token = $this->NetatmoToken();
+        if ($token === null) {
+            return;
+        }
+        $hdr = ['Authorization: Bearer ' . $token];
+        $this->SetBuffer('NetatmoTime', (string) time());
+        if ($own) {
+            $j = $this->HttpGetJson('https://api.netatmo.com/api/getstationsdata', 15, $hdr);
+            $dev = $j['body']['devices'][0] ?? null;
+            if ($dev !== null) {
+                $d = ['ts' => (int) ($dev['dashboard_data']['time_utc'] ?? time()), 'press' => $dev['dashboard_data']['Pressure'] ?? null,
+                    'inTemp' => $dev['dashboard_data']['Temperature'] ?? null, 'inHum' => $dev['dashboard_data']['Humidity'] ?? null];
+                foreach ($dev['modules'] ?? [] as $m) {
+                    $dd = $m['dashboard_data'] ?? [];
+                    switch ($m['type'] ?? '') {
+                        case 'NAModule1':
+                            $d['temp'] = $dd['Temperature'] ?? null;
+                            $d['hum'] = $dd['Humidity'] ?? null;
+                            $d['ts'] = (int) ($dd['time_utc'] ?? $d['ts']);
+                            break;
+                        case 'NAModule2':
+                            $d['wind'] = $dd['WindStrength'] ?? null;
+                            $d['gust'] = $dd['GustStrength'] ?? null;
+                            $d['dir'] = $dd['WindAngle'] ?? null;
+                            break;
+                        case 'NAModule3':
+                            $d['rainRate'] = $dd['sum_rain_1'] ?? null;
+                            $d['rainDay'] = $dd['sum_rain_24'] ?? null;
+                            break;
+                    }
+                }
+                $this->SetBuffer('NetatmoOwn', json_encode($d));
+            }
+        }
+        if ($pub) {
+            $km = max(1, $this->ReadPropertyInteger('NetatmoRadius'));
+            $dLat = $km / 111.0;
+            $dLon = $km / (111.0 * max(0.2, cos(deg2rad($lat))));
+            $j = $this->HttpGetJson('https://api.netatmo.com/api/getpublicdata?lat_ne=' . ($lat + $dLat) . '&lon_ne=' . ($lon + $dLon)
+                . '&lat_sw=' . ($lat - $dLat) . '&lon_sw=' . ($lon - $dLon) . '&filter=true', 20, $hdr);
+            if (isset($j['body'])) {
+                $this->SetBuffer('NetatmoPublic', json_encode($this->AggregateNetatmoPublic($j['body'])));
+            }
+        }
+    }
+
+    private function AggregateNetatmoPublic(array $body): array
+    {
+        $vals = ['temp' => [], 'hum' => [], 'press' => [], 'wind' => [], 'gust' => [], 'dir' => [], 'rainRate' => [], 'rainDay' => []];
+        foreach ($body as $st) {
+            foreach ($st['measures'] ?? [] as $m) {
+                if (isset($m['res'], $m['type'])) {
+                    $last = end($m['res']);
+                    foreach ($m['type'] as $i => $t) {
+                        $map = ['temperature' => 'temp', 'humidity' => 'hum', 'pressure' => 'press'][$t] ?? null;
+                        if ($map !== null && isset($last[$i]) && is_numeric($last[$i])) {
+                            $vals[$map][] = (float) $last[$i];
+                        }
+                    }
+                }
+                if (isset($m['rain_60min'])) {
+                    $vals['rainRate'][] = (float) $m['rain_60min'];
+                    $vals['rainDay'][] = (float) ($m['rain_24h'] ?? 0);
+                }
+                $ws = $m['wind_strength'] ?? ($m['wind_strengh'] ?? null);
+                if ($ws !== null) {
+                    $vals['wind'][] = (float) $ws;
+                    $vals['gust'][] = (float) ($m['gust_strength'] ?? ($m['gust_strenght'] ?? $ws));
+                    $vals['dir'][] = (float) ($m['wind_angle'] ?? 0);
+                }
+            }
+        }
+        $median = function (array $a) {
+            if (count($a) == 0) {
+                return null;
+            }
+            sort($a);
+            $n = count($a);
+            return $n % 2 ? $a[intdiv($n, 2)] : ($a[$n / 2 - 1] + $a[$n / 2]) / 2;
+        };
+        $out = ['ts' => time(), 'stations' => count($body)];
+        foreach ($vals as $k => $a) {
+            $out[$k] = $median($a);
+        }
+        return $out;
+    }
+
+
+    private function NormalizeOpenMeteoDaily(array $om): array
+    {
+        $d = $om['daily'];
+        $today = date('Y-m-d');
+        $out = [];
+        foreach ($d['time'] as $i => $date) {
+            if ($date < $today || $d['temperature_2m_max'][$i] === null) {
+                continue;
+            }
+            $out[] = [
+                'date' => $date, 'code' => (int) $d['weather_code'][$i],
+                'tmax' => $d['temperature_2m_max'][$i], 'tmin' => $d['temperature_2m_min'][$i],
+                'rain' => $d['precipitation_sum'][$i], 'prob' => $d['precipitation_probability_max'][$i],
+                'wind' => $d['wind_speed_10m_max'][$i], 'gust' => $d['wind_gusts_10m_max'][$i], 'dir' => $d['wind_direction_10m_dominant'][$i],
+                'uv' => $d['uv_index_max'][$i], 'snow' => $d['snowfall_sum'][$i], 'et0' => $d['et0_fao_evapotranspiration'][$i],
+                'sun' => isset($d['sunshine_duration'][$i]) ? round($d['sunshine_duration'][$i] / 3600, 1) : null,
+            ];
+        }
+        return $out;
+    }
+
+    private function FetchBrightSkyDaily(float $lat, float $lon): ?array
+    {
+        $n = $this->ReadPropertyInteger('ForecastDays');
+        $url = 'https://api.brightsky.dev/weather?lat=' . $lat . '&lon=' . $lon . '&date=' . date('Y-m-d') . '&last_date=' . date('Y-m-d', strtotime('+' . min(10, $n) . ' days'))
+            . '&tz=' . urlencode(date_default_timezone_get());
+        $j = $this->HttpGetJson($url, 20);
+        if (!isset($j['weather']) || count($j['weather']) == 0) {
+            return null;
+        }
+        $prio = ['thunderstorm' => 9, 'hail' => 8, 'snow' => 7, 'sleet' => 6, 'rain' => 5, 'fog' => 4, 'wind' => 3, 'cloudy' => 3, 'partly-cloudy-day' => 2, 'partly-cloudy-night' => 2, 'clear-day' => 1, 'clear-night' => 1];
+        $days = [];
+        foreach ($j['weather'] as $w) {
+            $date = substr($w['timestamp'], 0, 10);
+            $hour = (int) substr($w['timestamp'], 11, 2);
+            if (!isset($days[$date])) {
+                $days[$date] = ['date' => $date, 'tmax' => null, 'tmin' => null, 'rain' => 0.0, 'prob' => 0, 'wind' => 0, 'gust' => 0, 'dir' => null, 'uv' => null, 'snow' => null, 'et0' => null, 'sun' => 0.0, 'icon' => 'clear-day', 'ip' => 0, 'cl' => []];
+            }
+            $x = &$days[$date];
+            if ($w['temperature'] !== null) {
+                $x['tmax'] = $x['tmax'] === null ? $w['temperature'] : max($x['tmax'], $w['temperature']);
+                $x['tmin'] = $x['tmin'] === null ? $w['temperature'] : min($x['tmin'], $w['temperature']);
+            }
+            $x['rain'] += (float) ($w['precipitation'] ?? 0);
+            $x['prob'] = max($x['prob'], (int) ($w['precipitation_probability'] ?? 0));
+            $x['wind'] = max($x['wind'], (float) ($w['wind_speed'] ?? 0));
+            $x['gust'] = max($x['gust'], (float) ($w['wind_gust_speed'] ?? 0));
+            $x['sun'] += (float) ($w['sunshine'] ?? 0) / 60;
+            if ($hour >= 7 && $hour <= 19 && isset($w['icon'])) {
+                $p = $prio[$w['icon']] ?? 0;
+                if ($p > $x['ip']) {
+                    $x['ip'] = $p;
+                    $x['icon'] = $w['icon'];
+                }
+                $x['cl'][] = (float) ($w['cloud_cover'] ?? 0);
+            }
+            unset($x);
+        }
+        $out = [];
+        foreach ($days as $x) {
+            if ($x['tmax'] === null) {
+                continue;
+            }
+            $cl = count($x['cl']) ? array_sum($x['cl']) / count($x['cl']) : 50;
+            $x['code'] = $this->BrightSkyIconToWmo($x['icon'], $x['rain'], $cl);
+            $x['rain'] = round($x['rain'], 1);
+            $x['sun'] = round($x['sun'], 1);
+            unset($x['icon'], $x['ip'], $x['cl']);
+            $out[] = $x;
+        }
+        return $out;
+    }
+
+    private function BrightSkyIconToWmo(?string $icon, float $rain = 0, float $cloud = 50): int
+    {
+        switch ($icon) {
+            case 'clear-day':
+            case 'clear-night':
+                return 0;
+            case 'partly-cloudy-day':
+            case 'partly-cloudy-night':
+                return $cloud > 60 ? 3 : 2;
+            case 'cloudy':
+            case 'wind':
+                return 3;
+            case 'fog':
+                return 45;
+            case 'rain':
+                return $rain > 10 ? 65 : ($rain > 3 ? 63 : 61);
+            case 'sleet':
+                return 68;
+            case 'snow':
+                return $rain > 5 ? 75 : 71;
+            case 'hail':
+                return 89;
+            case 'thunderstorm':
+                return 95;
+        }
+        return 3;
+    }
+
+    private function OwmToWmo(int $id): int
+    {
+        if ($id >= 200 && $id < 300) {
+            return 95;
+        }
+        if ($id >= 300 && $id < 400) {
+            return 53;
+        }
+        if ($id == 511) {
+            return 66;
+        }
+        if ($id >= 520 && $id < 600) {
+            return 81;
+        }
+        if ($id >= 500 && $id < 600) {
+            return $id == 500 ? 61 : ($id == 501 ? 63 : 65);
+        }
+        if ($id >= 611 && $id <= 616) {
+            return 68;
+        }
+        if ($id >= 620 && $id < 700) {
+            return 85;
+        }
+        if ($id >= 600 && $id < 700) {
+            return $id == 600 ? 71 : ($id == 601 ? 73 : 75);
+        }
+        if ($id >= 700 && $id < 800) {
+            return 45;
+        }
+        return [800 => 0, 801 => 1, 802 => 2][$id] ?? 3;
+    }
+
+    private function FetchWUStation()
+    {
+        $key = $this->ReadPropertyString('WUKey');
+        $sid = $this->ReadPropertyString('WUStationID');
+        if ($key === '' || $sid === '') {
+            return;
+        }
+        $j = $this->HttpGetJson('https://api.weather.com/v2/pws/observations/current?stationId=' . urlencode($sid) . '&format=json&units=m&numericPrecision=decimal&apiKey=' . urlencode($key));
+        $o = $j['observations'][0] ?? null;
+        if ($o === null) {
+            return;
+        }
+        $m = $o['metric'] ?? [];
+        $this->SetBuffer('WU', json_encode([
+            'ts' => (int) ($o['epoch'] ?? time()), 'temp' => $m['temp'] ?? null, 'hum' => $o['humidity'] ?? null, 'press' => $m['pressure'] ?? null,
+            'wind' => $m['windSpeed'] ?? null, 'gust' => $m['windGust'] ?? null, 'dir' => $o['winddir'] ?? null,
+            'rainRate' => $m['precipRate'] ?? null, 'rainDay' => $m['precipTotal'] ?? null, 'rad' => $o['solarRadiation'] ?? null, 'uv' => $o['uv'] ?? null,
+        ]));
+    }
+
+    private function FetchDwdPollen()
+    {
+        $last = (int) $this->GetBuffer('PollenTime');
+        if (time() - $last < 3 * 3600 && $this->GetBuffer('Pollen') !== '') {
+            return;
+        }
+        $j = $this->HttpGetJson('https://opendata.dwd.de/climate_environment/health/alerts/s31fg.json');
+        if (!isset($j['content'])) {
+            return;
+        }
+        $region = $this->ReadPropertyInteger('PollenRegion');
+        $hit = null;
+        foreach ($j['content'] as $c) {
+            if ((int) $c['partregion_id'] == $region || ((int) $c['partregion_id'] == -1 && (int) $c['region_id'] == $region)) {
+                $hit = $c;
+                break;
+            }
+        }
+        if ($hit === null) {
+            $this->SendDebug('Pollen', 'Region ' . $region . ' nicht gefunden', 0);
+            return;
+        }
+        $this->SetBuffer('Pollen', json_encode(['name' => $hit['partregion_name'] ?: $hit['region_name'], 'pollen' => $hit['Pollen']]));
+        $this->SetBuffer('PollenTime', (string) time());
+    }
+
+    private function FetchClimate(float $lat, float $lon)
+    {
+        if ($this->ReadAttributeString('Climate') !== '' || time() - $this->ReadAttributeInteger('ClimateTry') < 86400) {
+            return;
+        }
+        $this->WriteAttributeInteger('ClimateTry', time());
+        $j = $this->HttpGetJson('https://archive-api.open-meteo.com/v1/archive?latitude=' . $lat . '&longitude=' . $lon
+            . '&start_date=1991-01-01&end_date=2020-12-31&daily=temperature_2m_mean&timezone=auto', 60);
+        if (!isset($j['daily']['time'])) {
+            return;
+        }
+        $sum = [];
+        $cnt = [];
+        foreach ($j['daily']['time'] as $i => $date) {
+            $t = $j['daily']['temperature_2m_mean'][$i];
+            if ($t === null) {
+                continue;
+            }
+            $doy = min(365, (int) date('z', strtotime($date)));
+            $sum[$doy] = ($sum[$doy] ?? 0) + $t;
+            $cnt[$doy] = ($cnt[$doy] ?? 0) + 1;
+        }
+        $clim = [];
+        for ($d = 0; $d <= 365; $d++) {
+            $s = 0;
+            $c = 0;
+            for ($k = -7; $k <= 7; $k++) {
+                $x = ($d + $k + 366) % 366;
+                if (isset($sum[$x])) {
+                    $s += $sum[$x];
+                    $c += $cnt[$x];
+                }
+            }
+            $clim[$d] = $c ? round($s / $c, 1) : null;
+        }
+        $this->WriteAttributeString('Climate', json_encode($clim));
+    }
+
+    private function SummarizeRadar(array $j): array
+    {
+        $frames = $j['radar'];
+        $pos = $j['latlon_position'] ?? null;
+        $now = time();
+        $cur = 0;
+        $series = [];
+        foreach ($frames as $i => $f) {
+            $grid = $f['precipitation_5'];
+            $h = count($grid);
+            $w = $h ? count($grid[0]) : 0;
+            $px = $pos !== null ? (int) round($pos['x']) : intdiv($w, 2);
+            $py = $pos !== null ? (int) round($pos['y']) : intdiv($h, 2);
+            $mx = 0;
+            for ($y = $py - 1; $y <= $py + 1; $y++) {
+                for ($x = $px - 1; $x <= $px + 1; $x++) {
+                    if (isset($grid[$y][$x])) {
+                        $mx = max($mx, (int) $grid[$y][$x]);
+                    }
+                }
+            }
+            $ts = strtotime($f['timestamp']);
+            $series[] = [$ts, round($mx * 0.12, 2)]; // 0,01 mm/5 min -> mm/h
+            if ($ts <= $now) {
+                $cur = $i;
+            }
+        }
+        $grid = $frames[$cur]['precipitation_5'] ?? [];
+        $lv = [];
+        foreach ($grid as $row) {
+            $s = '';
+            foreach ($row as $v) {
+                $s .= (string) $this->RadarLevel($v * 0.12);
+            }
+            $lv[] = $s;
+        }
+        $h = count($grid);
+        $w = $h ? count($grid[0]) : 0;
+        return [
+            'ts' => isset($frames[$cur]) ? strtotime($frames[$cur]['timestamp']) : $now,
+            'grid' => $lv, 'w' => $w, 'h' => $h,
+            'px' => $pos !== null ? $pos['x'] : $w / 2, 'py' => $pos !== null ? $pos['y'] : $h / 2,
+            'series' => $series,
+        ];
+    }
+
+    private function RadarLevel(float $mmh): int
+    {
+        if ($mmh < 0.1) {
+            return 0;
+        }
+        if ($mmh < 0.5) {
+            return 1;
+        }
+        if ($mmh < 2) {
+            return 2;
+        }
+        if ($mmh < 5) {
+            return 3;
+        }
+        return $mmh < 10 ? 4 : 5;
+    }
+
+    private function ProcessAlerts(array $alerts)
+    {
+        $min = $this->ReadPropertyInteger('WarnMinLevel');
+        $known = json_decode($this->ReadAttributeString('AlertIds'), true) ?: [];
+        $current = [];
+        foreach ($alerts as $a) {
+            if (($a['status'] ?? 'actual') != 'actual') {
+                continue;
+            }
+            $id = (string) ($a['alert_id'] ?? $a['id']);
+            $current[] = $id;
+            $lvl = $this->SeverityLevel($a['severity'] ?? null);
+            if (!in_array($id, $known) && $lvl >= $min) {
+                $title = 'DWD: ' . ($a['event_de'] ?? 'Warnung');
+                $text = trim(($a['headline_de'] ?? '') . "\n" . ($a['description_de'] ?? ''));
+                $this->Notify($title, $text, $lvl);
+                $this->RunEventScript('DWD_WARNUNG', ['LEVEL' => $lvl, 'EVENT' => $a['event_de'] ?? '', 'HEADLINE' => $a['headline_de'] ?? '', 'TEXT' => $a['description_de'] ?? '']);
+            }
+        }
+        $this->WriteAttributeString('AlertIds', json_encode($current));
+    }
+
+    private function SeverityLevel(?string $s): int
+    {
+        return ['minor' => 1, 'moderate' => 2, 'severe' => 3, 'extreme' => 4][$s ?? ''] ?? 1;
+    }
+
+    private function Notify(string $title, string $text, int $level)
+    {
+        $visu = $this->ReadPropertyInteger('NotifyVisuID');
+        if ($visu > 1 && IPS_InstanceExists($visu)) {
+            $short = mb_substr(str_replace("\n", ' ', $text), 0, 250);
+            try {
+                if (function_exists('VISU_PostNotification')) {
+                    @VISU_PostNotification($visu, $title, $short, 'Warning', $this->InstanceID);
+                } elseif (function_exists('WFC_PushNotification')) {
+                    @WFC_PushNotification($visu, mb_substr($title, 0, 32), mb_substr($short, 0, 256), 'alarm', $this->InstanceID);
+                }
+            } catch (Throwable $e) {
+                $this->SendDebug('Notify', $e->getMessage(), 0);
+            }
+        }
+        $smtp = $this->ReadPropertyInteger('NotifySMTPID');
+        if ($smtp > 1 && IPS_InstanceExists($smtp) && function_exists('SMTP_SendMail')) {
+            @SMTP_SendMail($smtp, $title, $text);
+        }
+    }
+
+    private function RunEventScript(string $event, array $data)
+    {
+        $sid = $this->ReadPropertyInteger('EventScriptID');
+        if ($sid > 1 && IPS_ScriptExists($sid)) {
+            $params = ['EVENT' => $event, 'INSTANCE' => $this->InstanceID];
+            foreach ($data as $k => $v) {
+                $params[$k] = is_scalar($v) ? (string) $v : json_encode($v);
+            }
+            IPS_RunScriptEx($sid, $params);
+        }
+    }
+
+    // ------------------------------------------------------------------ Quellen & aktuelle Werte
+
+    private function NeedsDwdCurrent(): bool
+    {
+        foreach (self::VALUE_KEYS as $k) {
+            if (in_array($this->ReadPropertyString('Src_' . $k), ['dwd', 'max']) || in_array($this->ReadPropertyString('Fb_' . $k), ['dwd', 'max'])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function VarValue(string $prop): ?float
+    {
+        $id = $this->ReadPropertyInteger($prop);
+        if ($id <= 1 || !IPS_VariableExists($id)) {
+            return null;
+        }
+        $v = GetValue($id);
+        return is_numeric($v) ? (float) $v : null;
+    }
+
+    private function ReadStation(): array
+    {
+        $empty = ['ts' => 0, 'temp' => null, 'hum' => null, 'press' => null, 'wind' => null, 'gust' => null, 'dir' => null, 'rainRate' => null,
+            'rainDay' => null, 'rad' => null, 'uv' => null, 'code' => null, 'inTemp' => null, 'inHum' => null, 'lDist' => null, 'lCount' => null];
+        $mode = $this->ReadPropertyString('StationMode');
+        $d = $empty;
+        if ($mode == 'variables') {
+            $d['temp'] = $this->VarValue('Var_Temperature');
+            $d['hum'] = $this->VarValue('Var_Humidity');
+            $d['press'] = $this->VarValue('Var_Pressure');
+            $f = $this->ReadPropertyString('WindUnit') == 'ms' ? 3.6 : 1.0;
+            $w = $this->VarValue('Var_WindSpeed');
+            $g = $this->VarValue('Var_WindGust');
+            $d['wind'] = $w === null ? null : $w * $f;
+            $d['gust'] = $g === null ? null : $g * $f;
+            $d['dir'] = $this->VarValue('Var_WindDir');
+            $d['rainRate'] = $this->VarValue('Var_RainRate');
+            $d['rainDay'] = $this->VarValue('Var_RainDay');
+            $d['rad'] = $this->VarValue('Var_Radiation');
+            $d['uv'] = $this->VarValue('Var_UV');
+            $d['lDist'] = $this->VarValue('Var_LightningDist');
+            $d['lCount'] = $this->VarValue('Var_LightningCount');
+            $tid = $this->ReadPropertyInteger('Var_Temperature');
+            $d['ts'] = ($tid > 1 && IPS_VariableExists($tid)) ? IPS_GetVariable($tid)['VariableUpdated'] : 0;
+            if ($d['press'] !== null && $this->ReadPropertyBoolean('PressureIsAbsolute')) {
+                $d['press'] = $this->ReducePressure($d['press'], $d['temp'] ?? 10.0);
+            }
+        } elseif ($mode == 'webhook') {
+            $h = json_decode($this->ReadAttributeString('Hook'), true) ?: [];
+            $d = array_merge($empty, $h);
+        } elseif ($mode == 'wu') {
+            $h = json_decode($this->GetBuffer('WU'), true) ?: [];
+            $d = array_merge($empty, $h);
+        } elseif ($mode == 'netatmo') {
+            $h = json_decode($this->GetBuffer('NetatmoOwn'), true) ?: [];
+            $d = array_merge($empty, $h);
+        }
+        if ($d['inTemp'] === null) {
+            $d['inTemp'] = $this->VarValue('Var_IndoorTemp');
+        }
+        if ($d['inHum'] === null) {
+            $d['inHum'] = $this->VarValue('Var_IndoorHumidity');
+        }
+        if ($mode != 'none' && $d['ts'] > 0 && time() - $d['ts'] > $this->ReadPropertyInteger('StaleMinutes') * 60) {
+            $d['stale'] = true;
+        }
+        return $d;
+    }
+
+    private function ReducePressure(float $p, float $t): float
+    {
+        $h = $this->GetElevation();
+        return $p * pow(1 - (0.0065 * $h) / ($t + 0.0065 * $h + 273.15), -5.257);
+    }
+
+    private function GetElevation(): float
+    {
+        if ($this->ReadPropertyInteger('Elevation') > 0) {
+            return (float) $this->ReadPropertyInteger('Elevation');
+        }
+        $om = json_decode($this->GetBuffer('OM'), true);
+        return (float) ($om['elevation'] ?? 0);
+    }
+
+    private function ReadDwdCurrent(): array
+    {
+        $j = json_decode($this->GetBuffer('DWDCur'), true);
+        $w = $j['w'] ?? null;
+        if ($w === null) {
+            return [];
+        }
+        return [
+            'ts' => strtotime($w['timestamp']), 'temp' => $w['temperature'], 'hum' => $w['relative_humidity'], 'press' => $w['pressure_msl'],
+            'wind' => $w['wind_speed_10'], 'gust' => $w['wind_gust_speed_10'], 'dir' => $w['wind_direction_10'],
+            'rainRate' => $w['precipitation_60'], 'rainDay' => null,
+            'rad' => $w['solar_60'] !== null ? $w['solar_60'] * 1000 : null, 'uv' => null,
+            'code' => isset($w['icon']) ? $this->BrightSkyIconToWmo($w['icon'], (float) ($w['precipitation_60'] ?? 0), (float) ($w['cloud_cover'] ?? 50)) : null,
+            'station' => $j['s']['station_name'] ?? '',
+        ];
+    }
+
+    private function ReadModelCurrent(?array $om): array
+    {
+        if (!isset($om['current'])) {
+            return [];
+        }
+        $c = $om['current'];
+        $h = $this->HourIndex($om);
+        $today = date('Y-m-d');
+        $rainDay = 0.0;
+        foreach ($om['hourly']['time'] as $i => $t) {
+            if (substr($t, 0, 10) == $today && $i <= $h) {
+                $rainDay += (float) $om['hourly']['precipitation'][$i];
+            }
+        }
+        return [
+            'ts' => time(), 'temp' => $c['temperature_2m'], 'hum' => $c['relative_humidity_2m'], 'press' => $c['pressure_msl'],
+            'wind' => $c['wind_speed_10m'], 'gust' => $c['wind_gusts_10m'], 'dir' => $c['wind_direction_10m'],
+            'rainRate' => $c['precipitation'] * 4, 'rainDay' => round($rainDay, 1), 'rad' => $c['shortwave_radiation'] ?? null,
+            'uv' => $h !== null ? $om['hourly']['uv_index'][$h] : null, 'code' => $c['weather_code'], 'cloud' => $c['cloud_cover'],
+            'feels' => $c['apparent_temperature'], 'isDay' => $c['is_day'],
+            'vis' => $h !== null ? $om['hourly']['visibility'][$h] : null,
+        ];
+    }
+
+    private function HourIndex(?array $om): ?int
+    {
+        if (!isset($om['hourly']['time'])) {
+            return null;
+        }
+        $key = date('Y-m-d\TH:00');
+        $i = array_search($key, $om['hourly']['time']);
+        return $i === false ? null : (int) $i;
+    }
+
+    private function Resolve(string $key, array $src, ?float $modelTemp): array
+    {
+        $fields = [
+            'Temperature' => ['temp'], 'Humidity' => ['hum'], 'Pressure' => ['press'], 'Wind' => ['wind', 'gust', 'dir'],
+            'Rain' => ['rainRate', 'rainDay'], 'Radiation' => ['rad'], 'UV' => ['uv'], 'Condition' => ['code'],
+        ][$key];
+        foreach ([$this->ReadPropertyString('Src_' . $key), $this->ReadPropertyString('Fb_' . $key)] as $s) {
+            if ($s == 'none') {
+                continue;
+            }
+            if ($s == 'max') {
+                $res = [];
+                foreach ($fields as $f) {
+                    $vals = [];
+                    foreach (array_merge(['station', 'dwd', 'model', 'netatmo_public'], self::KEY_PROVIDERS) as $x) {
+                        if (isset($src[$x][$f]) && $src[$x][$f] !== null && empty($src[$x]['stale'])) {
+                            $vals[] = (float) $src[$x][$f];
+                        }
+                    }
+                    $res[$f] = count($vals) ? ($f == 'dir' ? $vals[0] : max($vals)) : null;
+                }
+                if ($res[$fields[0]] !== null) {
+                    return [$res, 'max'];
+                }
+                continue;
+            }
+            $d = $src[$s] ?? [];
+            if (!isset($d[$fields[0]]) || $d[$fields[0]] === null || !empty($d['stale'])) {
+                continue;
+            }
+            if ($this->ReadPropertyBoolean('CheckPlausibility') && !$this->Plausible($key, $d, $modelTemp)) {
+                $this->SendDebug('Plausibilität', $key . ' aus ' . $s . ' verworfen', 0);
+                continue;
+            }
+            $res = [];
+            foreach ($fields as $f) {
+                $res[$f] = $d[$f] ?? null;
+            }
+            // Fehlende Teilwerte (z. B. Tagessumme) aus dem Modell ergänzen
+            foreach ($fields as $f) {
+                if ($res[$f] === null && isset($src['model'][$f])) {
+                    $res[$f] = $src['model'][$f];
+                }
+            }
+            return [$res, $s];
+        }
+        $res = [];
+        foreach ($fields as $f) {
+            $res[$f] = null;
+        }
+        return [$res, ''];
+    }
+
+    private function Plausible(string $key, array $d, ?float $modelTemp): bool
+    {
+        switch ($key) {
+            case 'Temperature':
+                return $d['temp'] > -45 && $d['temp'] < 55 && ($modelTemp === null || abs($d['temp'] - $modelTemp) <= 8);
+            case 'Humidity':
+                return $d['hum'] >= 1 && $d['hum'] <= 100;
+            case 'Pressure':
+                return $d['press'] >= 900 && $d['press'] <= 1085;
+            case 'Wind':
+                return $d['wind'] >= 0 && $d['wind'] < 250;
+            case 'Rain':
+                return $d['rainRate'] >= 0 && $d['rainRate'] < 300;
+            case 'Radiation':
+                return $d['rad'] >= 0 && $d['rad'] < 1500;
+            case 'UV':
+                return $d['uv'] >= 0 && $d['uv'] < 17;
+        }
+        return true;
+    }
+
+    // ------------------------------------------------------------------ Auswertung
+
+    private function Refresh(bool $fromStation)
+    {
+        $ll = $this->GetLatLon();
+        if ($ll === null) {
+            return;
+        }
+        [$lat, $lon] = $ll;
+        $om = json_decode($this->GetBuffer('OM'), true);
+        $station = $this->ReadStation();
+        $src = ['station' => $station, 'dwd' => $this->ReadDwdCurrent(), 'model' => $this->ReadModelCurrent($om)];
+        foreach (self::KEY_PROVIDERS as $p) {
+            $src[$p] = $this->ReadProviderCurrent($p);
+        }
+        $np = json_decode($this->GetBuffer('NetatmoPublic'), true) ?: [];
+        if (isset($np['ts']) && time() - $np['ts'] > 1800) {
+            $np['stale'] = true;
+        }
+        $src['netatmo_public'] = $np;
+        $modelTemp = $src['model']['temp'] ?? null;
+        if ($this->ReadPropertyString('StationMode') != 'none' && ($station['temp'] === null || !empty($station['stale']))) {
+            if ($this->GetStatus() == 102) {
+                $this->SetStatus(203);
+            }
+        } elseif ($this->GetStatus() == 203) {
+            $this->SetStatus(102);
+        }
+
+        $c = [];
+        $used = [];
+        foreach (self::VALUE_KEYS as $k) {
+            [$vals, $s] = $this->Resolve($k, $src, $modelTemp);
+            $c = array_merge($c, $vals);
+            $used[$k] = $s;
+        }
+        $c['used'] = $used;
+        $c['cloud'] = $src['model']['cloud'] ?? null;
+        $c['vis'] = $src['model']['vis'] ?? null;
+        $c['isDay'] = $src['model']['isDay'] ?? 1;
+        $c['dwdStation'] = $src['dwd']['station'] ?? '';
+        if ($c['temp'] !== null && $c['hum'] !== null) {
+            $c['dew'] = $this->DewPoint($c['temp'], $c['hum']);
+            $c['absHum'] = $this->AbsHumidity($c['temp'], $c['hum']);
+        } else {
+            $c['dew'] = null;
+            $c['absHum'] = null;
+        }
+        $c['feels'] = $c['temp'] !== null ? $this->FeelsLike($c['temp'], (float) ($c['hum'] ?? 50), (float) ($c['wind'] ?? 0)) : null;
+        $c['inTemp'] = $station['inTemp'];
+        $c['inHum'] = $station['inHum'];
+        $c['lDist'] = $station['lDist'];
+        $c['lCount'] = $station['lCount'];
+
+        $fc = json_decode($this->GetBuffer('FC'), true);
+        $days = $fc['days'] ?? [];
+        $v = ['c' => $c, 'days' => $days, 'provider' => $fc['provider'] ?? ''];
+
+        // Trends, Min/Max, Statistik
+        $this->UpdateHistory($c, $fromStation);
+        $v['trend'] = $this->Trends();
+        $v['stats'] = $this->UpdateStats($c, $om, $fromStation);
+
+        $v['sun'] = $this->SunMoon($lat, $lon, $om);
+        $v['alerts'] = $this->AlertView();
+        $v['radar'] = json_decode($this->GetBuffer('Radar'), true);
+        $v['nowcast'] = $this->Nowcast($v['radar']);
+        $v['pollen'] = $this->PollenView();
+        $v['air'] = $this->AirView();
+        $v['wx'] = $this->DerivedWeather($om, $c, $days);
+        $v['clim'] = $this->ClimateDeviation($om);
+        $v['heat'] = $this->HeatingView($om, $c, $v['stats']);
+        $v['auto'] = $this->Automation($om, $c, $v);
+
+        $this->WriteVariables($v);
+        $this->Render($v);
+    }
+
+    private function DewPoint(float $t, float $rh): float
+    {
+        $a = $t >= 0 ? 7.5 : 7.6;
+        $b = $t >= 0 ? 237.3 : 240.7;
+        $sdd = 6.1078 * pow(10, ($a * $t) / ($b + $t));
+        $dd = max(0.01, $rh / 100 * $sdd);
+        $vv = log10($dd / 6.1078);
+        return round($b * $vv / ($a - $vv), 1);
+    }
+
+    private function AbsHumidity(float $t, float $rh): float
+    {
+        $sdd = 6.1078 * pow(10, (7.5 * $t) / (237.3 + $t));
+        return round(216.7 * ($rh / 100 * $sdd) / (273.15 + $t), 1);
+    }
+
+    private function FeelsLike(float $t, float $rh, float $wind): float
+    {
+        if ($t <= 10 && $wind > 4.8) {
+            return round(13.12 + 0.6215 * $t - 11.37 * pow($wind, 0.16) + 0.3965 * $t * pow($wind, 0.16), 1);
+        }
+        if ($t >= 27 && $rh >= 40) {
+            $tf = $t * 9 / 5 + 32;
+            $hi = -42.379 + 2.04901523 * $tf + 10.14333127 * $rh - 0.22475541 * $tf * $rh - 0.00683783 * $tf * $tf
+                - 0.05481717 * $rh * $rh + 0.00122874 * $tf * $tf * $rh + 0.00085282 * $tf * $rh * $rh - 0.00000199 * $tf * $tf * $rh * $rh;
+            return round(($hi - 32) * 5 / 9, 1);
+        }
+        return round($t, 1);
+    }
+
+    private function UpdateHistory(array $c, bool $fromStation)
+    {
+        if (!$fromStation || $c['temp'] === null) {
+            return;
+        }
+        $h = json_decode($this->ReadAttributeString('History'), true) ?: [];
+        $now = time();
+        $last = end($h);
+        if ($last === false || $now - $last[0] >= 300) {
+            $h[] = [$now, round($c['temp'], 2), $c['press'] !== null ? round($c['press'], 1) : null];
+        }
+        $h = array_values(array_filter($h, function ($e) use ($now) {
+            return $now - $e[0] <= 25 * 3600;
+        }));
+        $this->WriteAttributeString('History', json_encode($h));
+    }
+
+    private function HistoryAt(array $h, int $ago, int $idx): ?float
+    {
+        $target = time() - $ago;
+        $best = null;
+        $bd = PHP_INT_MAX;
+        foreach ($h as $e) {
+            $d = abs($e[0] - $target);
+            if ($d < $bd && $e[$idx] !== null) {
+                $bd = $d;
+                $best = $e;
+            }
+        }
+        return ($best !== null && $bd <= max(1200, $ago / 4)) ? (float) $best[$idx] : null;
+    }
+
+    private function Trends(): array
+    {
+        $h = json_decode($this->ReadAttributeString('History'), true) ?: [];
+        $last = end($h);
+        $t = ['temp' => null, 'press3' => null, 'press24' => null, 'text' => ''];
+        if ($last === false) {
+            return $t;
+        }
+        $t1 = $this->HistoryAt($h, 3600, 1);
+        if ($t1 !== null) {
+            $t['temp'] = round($last[1] - $t1, 1);
+        }
+        $p3 = $this->HistoryAt($h, 3 * 3600, 2);
+        if ($p3 !== null && $last[2] !== null) {
+            $t['press3'] = round($last[2] - $p3, 1);
+        }
+        $p24 = $this->HistoryAt($h, 24 * 3600, 2);
+        if ($p24 !== null && $last[2] !== null) {
+            $t['press24'] = round($last[2] - $p24, 1);
+        }
+        $p = $t['press3'];
+        if ($p !== null) {
+            if ($p <= -3) {
+                $t['text'] = 'Wetterverschlechterung (Druck fällt schnell)';
+            } elseif ($p <= -1) {
+                $t['text'] = 'Druck fällt, Wetter wird unbeständiger';
+            } elseif ($p >= 3) {
+                $t['text'] = 'Wetterbesserung (Druck steigt schnell)';
+            } elseif ($p >= 1) {
+                $t['text'] = 'Druck steigt, Wetter beruhigt sich';
+            } else {
+                $t['text'] = 'Wetterlage stabil';
+            }
+        }
+        return $t;
+    }
+
+    private function UpdateStats(array $c, ?array $om, bool $fromStation): array
+    {
+        $s = json_decode($this->ReadAttributeString('Stats'), true) ?: [];
+        $today = date('Y-m-d');
+        $s += ['day' => $today, 'rainDay' => 0.0, 'tSum' => 0.0, 'tCnt' => 0, 'min' => null, 'minT' => '', 'max' => null, 'maxT' => '',
+            'gustMax' => 0.0, 'periods' => [], 'months' => [], 'rec' => [], 'hdd' => []];
+
+        if ($s['day'] != $today) {
+            // Vortag abschließen
+            $prev = strtotime($s['day']);
+            $rain = (float) $s['rainDay'];
+            foreach (['W' => date('o-W', $prev), 'M' => date('Y-m', $prev), 'Y' => date('Y', $prev)] as $p => $key) {
+                if (($s['periods'][$p]['key'] ?? '') != $key) {
+                    $s['periods'][$p] = ['key' => $key, 'sum' => 0.0];
+                }
+                $s['periods'][$p]['sum'] += $rain;
+            }
+            $mk = date('Y-m', $prev);
+            $s['months'][$mk] = round(($s['months'][$mk] ?? 0) + $rain, 1);
+            $s['months'] = array_slice($s['months'], -24, null, true);
+            $year = date('Y', $prev);
+            if (($s['rec']['year'] ?? '') != $year) {
+                $s['rec'] = ['year' => $year];
+            }
+            if ($rain > ($s['rec']['rain'][0] ?? -1)) {
+                $s['rec']['rain'] = [$rain, date('d.m.', $prev)];
+            }
+            if ($s['tCnt'] > 0) {
+                $mean = $s['tSum'] / $s['tCnt'];
+                $hdd = $this->DegreeDays($mean);
+                foreach (['M' => date('Y-m', $prev), 'Y' => date('Y', $prev)] as $p => $key) {
+                    if (($s['hdd'][$p]['key'] ?? '') != $key) {
+                        $s['hdd'][$p] = ['key' => $key, 'sum' => 0.0];
+                    }
+                    $s['hdd'][$p]['sum'] += $hdd;
+                }
+            }
+            $s['day'] = $today;
+            $s['rainDay'] = 0.0;
+            $s['tSum'] = 0.0;
+            $s['tCnt'] = 0;
+            $s['min'] = null;
+            $s['max'] = null;
+            $s['gustMax'] = 0.0;
+        }
+
+        if ($fromStation && $c['temp'] !== null) {
+            $t = (float) $c['temp'];
+            $s['tSum'] += $t;
+            $s['tCnt']++;
+            if ($s['min'] === null || $t < $s['min']) {
+                $s['min'] = $t;
+                $s['minT'] = date('H:i');
+            }
+            if ($s['max'] === null || $t > $s['max']) {
+                $s['max'] = $t;
+                $s['maxT'] = date('H:i');
+            }
+            $year = date('Y');
+            if (($s['rec']['year'] ?? '') != $year) {
+                $s['rec'] = ['year' => $year];
+            }
+            if ($t > ($s['rec']['tmax'][0] ?? -99)) {
+                $s['rec']['tmax'] = [$t, date('d.m.')];
+            }
+            if ($t < ($s['rec']['tmin'][0] ?? 99)) {
+                $s['rec']['tmin'] = [$t, date('d.m.')];
+            }
+            if ($c['gust'] !== null) {
+                $s['gustMax'] = max($s['gustMax'], (float) $c['gust']);
+                if ($c['gust'] > ($s['rec']['gust'][0] ?? -1)) {
+                    $s['rec']['gust'] = [round((float) $c['gust']), date('d.m.')];
+                }
+            }
+        }
+        if ($c['rainDay'] !== null) {
+            $s['rainDay'] = (float) $c['rainDay'];
+        }
+        $this->WriteAttributeString('Stats', json_encode($s));
+
+        $rd = (float) $s['rainDay'];
+        $sum = function ($p, $key) use ($s, $rd) {
+            return round((($s['periods'][$p]['key'] ?? '') == $key ? $s['periods'][$p]['sum'] : 0) + $rd, 1);
+        };
+        $months = [];
+        for ($i = 11; $i >= 0; $i--) {
+            $k = date('Y-m', strtotime(date('Y-m-01') . ' -' . $i . ' months'));
+            $months[$k] = ($s['months'][$k] ?? 0) + ($i == 0 ? $rd : 0);
+        }
+        return [
+            'rainDay' => $rd, 'rainWeek' => $sum('W', date('o-W')), 'rainMonth' => $sum('M', date('Y-m')), 'rainYear' => $sum('Y', date('Y')),
+            'min' => $s['min'], 'minT' => $s['minT'], 'max' => $s['max'], 'maxT' => $s['maxT'], 'rec' => $s['rec'], 'months' => $months,
+            'hddM' => ($s['hdd']['M']['key'] ?? '') == date('Y-m') ? $s['hdd']['M']['sum'] : 0.0,
+            'hddY' => ($s['hdd']['Y']['key'] ?? '') == date('Y') ? $s['hdd']['Y']['sum'] : 0.0,
+            'tMean' => $s['tCnt'] ? $s['tSum'] / $s['tCnt'] : null,
+        ];
+    }
+
+    private function DegreeDays(float $mean): float
+    {
+        $limit = $this->ReadPropertyFloat('HeatingLimit');
+        $indoor = $this->ReadPropertyFloat('HeatingIndoor');
+        return $mean < $limit ? round($indoor - $mean, 1) : 0.0;
+    }
+
+    private function HourlySlice(?array $om, string $field, int $fromH, int $toH): array
+    {
+        $out = [];
+        $h = $this->HourIndex($om);
+        if ($h === null || !isset($om['hourly'][$field])) {
+            return $out;
+        }
+        for ($i = $h + $fromH; $i <= $h + $toH; $i++) {
+            if (isset($om['hourly'][$field][$i]) && $om['hourly'][$field][$i] !== null) {
+                $out[$i] = (float) $om['hourly'][$field][$i];
+            }
+        }
+        return $out;
+    }
+
+    private function DayMean(?array $om, string $date, string $field = 'temperature_2m'): ?float
+    {
+        if (!isset($om['hourly']['time'])) {
+            return null;
+        }
+        $vals = [];
+        foreach ($om['hourly']['time'] as $i => $t) {
+            if (substr($t, 0, 10) == $date && $om['hourly'][$field][$i] !== null) {
+                $vals[] = $om['hourly'][$field][$i];
+            }
+        }
+        return count($vals) ? array_sum($vals) / count($vals) : null;
+    }
+
+    private function DerivedWeather(?array $om, array $c, array $days): array
+    {
+        $w = [];
+        // Frost & Glätte
+        $soil = $this->HourlySlice($om, 'soil_temperature_0cm', 0, 18);
+        $t2 = $this->HourlySlice($om, 'temperature_2m', 0, 18);
+        $minSoil = count($soil) ? min($soil) : null;
+        $minT = count($t2) ? min($t2) : null;
+        $w['frostMin'] = $minT;
+        if ($minSoil !== null && $minSoil < 0) {
+            $w['groundFrost'] = 3;
+        } elseif (($minSoil !== null && $minSoil < 1) || ($minT !== null && $minT < 3)) {
+            $w['groundFrost'] = 2;
+        } else {
+            $w['groundFrost'] = 0;
+        }
+        $iceAt = null;
+        $soil12 = $this->HourlySlice($om, 'soil_temperature_0cm', 0, 12);
+        $pr12 = $this->HourlySlice($om, 'precipitation', 0, 12);
+        $dew12 = $this->HourlySlice($om, 'dew_point_2m', 0, 12);
+        $rh12 = $this->HourlySlice($om, 'relative_humidity_2m', 0, 12);
+        foreach ($soil12 as $i => $st) {
+            $wet = ($pr12[$i] ?? 0) > 0.05 || (($dew12[$i] ?? -99) >= $st && ($rh12[$i] ?? 0) >= 90);
+            if ($st <= 0.5 && $wet) {
+                $iceAt = $om['hourly']['time'][$i];
+                break;
+            }
+        }
+        $w['iceAt'] = $iceAt;
+        $w['iceRisk'] = $iceAt !== null ? (($pr12[array_search($iceAt, $om['hourly']['time'])] ?? 0) > 0.05 ? 3 : 2) : (($minSoil !== null && $minSoil < 1) ? 1 : 0);
+        $fl = $this->HourlySlice($om, 'freezing_level_height', 0, 24);
+        $w['snowLine'] = count($fl) ? max(0, (int) (round((min($fl) - 300) / 50) * 50)) : null;
+
+        // Gewitter
+        $cape = $this->HourlySlice($om, 'cape', 0, 12);
+        $codes = $this->HourlySlice($om, 'weather_code', 0, 12);
+        $mc = count($cape) ? max($cape) : 0;
+        $risk = $mc < 300 ? 1 : ($mc < 1000 ? 2 : ($mc < 2000 ? 3 : 4));
+        foreach ($codes as $cd) {
+            if ($cd >= 95) {
+                $risk = max($risk, 3);
+            }
+        }
+        $w['cape'] = $mc;
+        $w['thunder'] = $risk;
+
+        // Schnee
+        $sd = $this->HourlySlice($om, 'snow_depth', 0, 72);
+        $w['snowNow'] = count($sd) ? round(reset($sd) * 100) : null;
+        $w['snowMax'] = count($sd) ? round(max($sd) * 100) : null;
+        $w['snowLoad'] = $w['snowMax'] !== null ? round($w['snowMax'] / 100 * 150) : null; // ca. 150 kg/m³ gesetzter Neuschnee
+        $w['snowToday'] = $days[0]['snow'] ?? null;
+
+        // Garten
+        $w['soilTemp'] = count($soil) ? reset($soil) : null;
+        $sm = $this->HourlySlice($om, 'soil_moisture_0_to_1cm', 0, 0);
+        $w['soilMoist'] = count($sm) ? round(reset($sm) * 100) : null;
+        $w['et0'] = $days[0]['et0'] ?? null;
+
+        // Biowetter, Migräne, Belastung
+        $pf = $this->HourlySlice($om, 'pressure_msl', -24, 24);
+        $h = $this->HourIndex($om);
+        $pNow = $pf[$h] ?? null;
+        $dpNext = ($pNow !== null && isset($pf[$h + 24])) ? $pf[$h + 24] - $pNow : 0;
+        $dpPast = ($pNow !== null && isset($pf[$h - 24])) ? $pNow - $pf[$h - 24] : 0;
+        $trend = $this->Trends();
+        $dp3 = $trend['press3'] ?? 0;
+        $dpMax = max(abs($dpNext), abs($dpPast));
+        $t0 = $this->DayMean($om, date('Y-m-d'));
+        $t1 = $this->DayMean($om, date('Y-m-d', strtotime('+1 day')));
+        $dT = ($t0 !== null && $t1 !== null) ? abs($t1 - $t0) : 0;
+        $score = ($dpMax >= 10 ? 3 : ($dpMax >= 6 ? 2 : ($dpMax >= 3 ? 1 : 0))) + ($dT >= 8 ? 2 : ($dT >= 5 ? 1 : 0)) + (($c['dew'] ?? 0) >= 18 ? 1 : 0);
+        $w['bio'] = min(4, $score);
+        $fall = min($dpNext, $dpPast, 0);
+        $w['migraine'] = ($fall <= -8 || $dp3 <= -3) ? 3 : (($fall <= -4 || $dp3 <= -1.5) ? 2 : 1);
+        $am = $days[0]['tmax'] ?? null;
+        $omd = $om['daily'] ?? null;
+        $ti = $omd !== null ? array_search(date('Y-m-d'), $omd['time']) : false;
+        $appMax = $ti !== false ? $omd['apparent_temperature_max'][$ti] : $am;
+        $appMin = $ti !== false ? $omd['apparent_temperature_min'][$ti] : null;
+        $w['heat'] = $appMax === null ? 0 : ($appMax >= 38 ? 4 : ($appMax >= 32 ? 3 : ($appMax >= 26 ? 2 : 0)));
+        $w['cold'] = $appMin === null ? 0 : ($appMin <= -26 ? 4 : ($appMin <= -13 ? 3 : ($appMin <= -5 ? 2 : ($appMin <= 0 ? 1 : 0))));
+        $w['appMax'] = $appMax;
+        $w['appMin'] = $appMin;
+        $dewMax = $this->HourlySlice($om, 'dew_point_2m', 0, 12);
+        $dm = count($dewMax) ? max($dewMax) : ($c['dew'] ?? null);
+        $w['sultry'] = $dm === null ? 0 : ($dm >= 20 ? 3 : ($dm >= 16 ? 2 : 0));
+        // Spätfrost
+        $late = false;
+        if (in_array((int) date('n'), [3, 4, 5])) {
+            foreach (array_slice($days, 0, 3) as $d) {
+                if ($d['tmin'] !== null && $d['tmin'] < 0) {
+                    $late = true;
+                }
+            }
+        }
+        $w['lateFrost'] = $late;
+        $w['lateFrostSeason'] = in_array((int) date('n'), [3, 4, 5]);
+        return $w;
+    }
+
+    private function ClimateDeviation(?array $om): ?array
+    {
+        $clim = json_decode($this->ReadAttributeString('Climate'), true);
+        if (!is_array($clim)) {
+            return null;
+        }
+        $doy = (int) date('z');
+        $ref = $clim[$doy] ?? null;
+        $mean = $this->DayMean($om, date('Y-m-d'));
+        if ($ref === null || $mean === null) {
+            return null;
+        }
+        return ['ref' => $ref, 'mean' => round($mean, 1), 'dev' => round($mean - $ref, 1)];
+    }
+
+    private function HeatingView(?array $om, array $c, array $stats): array
+    {
+        $today = $this->DayMean($om, date('Y-m-d')) ?? $stats['tMean'];
+        $tomorrow = $this->DayMean($om, date('Y-m-d', strtotime('+1 day')));
+        $next3 = [];
+        for ($i = 1; $i <= 3; $i++) {
+            $m = $this->DayMean($om, date('Y-m-d', strtotime('+' . $i . ' day')));
+            if ($m !== null) {
+                $next3[] = $m;
+            }
+        }
+        $hddToday = $today !== null ? $this->DegreeDays($today) : null;
+        // Heizempfehlung: Vorlaufkorrektur in Kelvin (positiv = mehr heizen)
+        $k = 0;
+        $why = [];
+        $cur = $c['temp'];
+        if ($cur !== null && $tomorrow !== null) {
+            $diff = $tomorrow - $cur;
+            if ($diff <= -5) {
+                $k += 2;
+                $why[] = 'deutlich kälter';
+            } elseif ($diff <= -3) {
+                $k += 1;
+                $why[] = 'kälter';
+            } elseif ($diff >= 5) {
+                $k -= 2;
+                $why[] = 'deutlich wärmer';
+            } elseif ($diff >= 3) {
+                $k -= 1;
+                $why[] = 'wärmer';
+            }
+        }
+        if (($c['gust'] ?? 0) >= 40 && ($cur ?? 20) < 10) {
+            $k += 1;
+            $why[] = 'Wind';
+        }
+        $sun = $this->HourlySlice($om, 'shortwave_radiation', 0, 8);
+        if (count($sun) && max($sun) >= 400 && ($cur ?? 20) < 15) {
+            $k -= 1;
+            $why[] = 'Sonne';
+        }
+        $k = max(-3, min(3, $k));
+        if ($today !== null && $today >= $this->ReadPropertyFloat('HeatingLimit')) {
+            $text = 'Heizgrenze erreicht, Heizung kann pausieren';
+        } elseif ($k == 0) {
+            $text = 'Heizkurve passt';
+        } else {
+            $text = 'Vorlauf ' . ($k > 0 ? '+' : '') . $k . ' K (' . implode(', ', $why) . ')';
+        }
+        return [
+            'hddToday' => $hddToday, 'hddMonth' => round($stats['hddM'] + ($hddToday ?? 0), 1), 'hddYear' => round($stats['hddY'] + ($hddToday ?? 0), 1),
+            'k' => $k, 'text' => $text, 'tomorrow' => $tomorrow, 'next3' => count($next3) ? array_sum($next3) / count($next3) : null,
+        ];
+    }
+
+    private function SunMoon(float $lat, float $lon, ?array $om): array
+    {
+        $now = time();
+        $info = date_sun_info($now, $lat, $lon);
+        [$az, $el] = $this->SunPosition($lat, $lon, $now);
+        $syn = 29.530588853;
+        $age = fmod(($now - 947182440) / 86400, $syn);
+        if ($age < 0) {
+            $age += $syn;
+        }
+        $illum = (1 - cos(2 * M_PI * $age / $syn)) / 2;
+        $names = [[1.85, 'Neumond'], [5.54, 'Zunehmende Sichel'], [9.23, 'Erstes Viertel'], [12.92, 'Zunehmender Mond'], [16.61, 'Vollmond'],
+            [20.30, 'Abnehmender Mond'], [23.99, 'Letztes Viertel'], [27.68, 'Abnehmende Sichel'], [99, 'Neumond']];
+        $phase = 'Neumond';
+        foreach ($names as $n) {
+            if ($age < $n[0]) {
+                $phase = $n[1];
+                break;
+            }
+        }
+        $toFull = fmod($syn / 2 - $age + $syn, $syn);
+        $toNew = $syn - $age;
+        $rise = is_int($info['sunrise']) ? $info['sunrise'] : null;
+        $set = is_int($info['sunset']) ? $info['sunset'] : null;
+        return [
+            'rise' => $rise, 'set' => $set, 'dawn' => is_int($info['civil_twilight_begin']) ? $info['civil_twilight_begin'] : null,
+            'dusk' => is_int($info['civil_twilight_end']) ? $info['civil_twilight_end'] : null,
+            'len' => ($rise && $set) ? $set - $rise : null, 'az' => round($az, 1), 'el' => round($el, 1),
+            'age' => $age, 'illum' => (int) round($illum * 100), 'phase' => $phase,
+            'nextFull' => $now + (int) ($toFull * 86400), 'nextNew' => $now + (int) ($toNew * 86400),
+        ];
+    }
+
+    private function SunPosition(float $lat, float $lon, int $ts): array
+    {
+        $d = $ts / 86400.0 - 10957.5; // Tage seit J2000
+        $g = deg2rad(fmod(357.529 + 0.98560028 * $d, 360));
+        $q = fmod(280.459 + 0.98564736 * $d, 360);
+        $L = deg2rad(fmod($q + 1.915 * sin($g) + 0.020 * sin(2 * $g), 360));
+        $e = deg2rad(23.439 - 0.00000036 * $d);
+        $ra = atan2(cos($e) * sin($L), cos($L));
+        $dec = asin(sin($e) * sin($L));
+        $gmst = fmod(18.697374558 + 24.06570982441908 * $d, 24);
+        $ha = deg2rad(fmod($gmst * 15 + $lon, 360)) - $ra;
+        $la = deg2rad($lat);
+        $el = asin(sin($la) * sin($dec) + cos($la) * cos($dec) * cos($ha));
+        $az = atan2(-sin($ha), tan($dec) * cos($la) - sin($la) * cos($ha));
+        return [fmod(rad2deg($az) + 360, 360), rad2deg($el)];
+    }
+
+    private function AlertView(): array
+    {
+        $j = json_decode($this->GetBuffer('Alerts'), true);
+        $list = [];
+        foreach ($j['alerts'] ?? [] as $a) {
+            if (($a['status'] ?? 'actual') != 'actual') {
+                continue;
+            }
+            $list[] = [
+                'level' => $this->SeverityLevel($a['severity'] ?? null), 'event' => $a['event_de'] ?? '', 'headline' => $a['headline_de'] ?? '',
+                'text' => $a['description_de'] ?? '', 'instr' => $a['instruction_de'] ?? '',
+                'onset' => isset($a['onset']) ? strtotime($a['onset']) : null, 'expires' => isset($a['expires']) ? strtotime($a['expires']) : null,
+            ];
+        }
+        usort($list, function ($a, $b) {
+            return $b['level'] <=> $a['level'];
+        });
+        return ['list' => $list, 'max' => count($list) ? $list[0]['level'] : 0, 'area' => $j['location']['name'] ?? ''];
+    }
+
+    private function Nowcast(?array $r): array
+    {
+        $n = ['now' => 0.0, 'start' => -1, 'end' => -1, 'text' => 'Keine Radardaten'];
+        if (!isset($r['series'])) {
+            return $n;
+        }
+        $now = time();
+        $curVal = 0.0;
+        foreach ($r['series'] as $p) {
+            if ($p[0] <= $now) {
+                $curVal = $p[1];
+            }
+        }
+        $n['now'] = $curVal;
+        foreach ($r['series'] as $p) {
+            if ($p[0] <= $now) {
+                continue;
+            }
+            $m = (int) round(($p[0] - $now) / 60);
+            if ($curVal < 0.1 && $p[1] >= 0.1 && $n['start'] < 0) {
+                $n['start'] = $m;
+            }
+            if ($curVal >= 0.1 && $p[1] < 0.1 && $n['end'] < 0) {
+                $n['end'] = $m;
+            }
+        }
+        if ($curVal >= 0.1) {
+            $n['text'] = 'Es regnet (' . $this->Fmt($curVal, 1) . ' mm/h)' . ($n['end'] >= 0 ? ' · Ende in ca. ' . $n['end'] . ' min' : ' · hält an');
+        } else {
+            $n['text'] = $n['start'] >= 0 ? 'Regen beginnt in ca. ' . $n['start'] . ' min' : 'Kein Regen in den nächsten 2 Stunden';
+        }
+        return $n;
+    }
+
+    private function PollenView(): array
+    {
+        $out = ['source' => '', 'items' => []];
+        if (!$this->Feat('F_Pollen')) {
+            return $out;
+        }
+        $map = ['0' => 0, '0-1' => 1, '1' => 2, '1-2' => 3, '2' => 4, '2-3' => 5, '3' => 6];
+        $txt = ['keine', 'keine bis gering', 'gering', 'gering bis mittel', 'mittel', 'mittel bis hoch', 'hoch'];
+        if ($this->ReadPropertyString('PollenSource') == 'dwd') {
+            $j = json_decode($this->GetBuffer('Pollen'), true);
+            if (!$j) {
+                return $out;
+            }
+            $out['source'] = 'DWD · ' . $j['name'];
+            foreach (self::POLLEN as $p) {
+                if (!$this->ReadPropertyBoolean('P_' . $p) || !isset($j['pollen'][$p])) {
+                    continue;
+                }
+                $v = $map[$j['pollen'][$p]['today'] ?? '0'] ?? 0;
+                $tm = $map[$j['pollen'][$p]['tomorrow'] ?? '0'] ?? 0;
+                $out['items'][$p] = ['name' => self::POLLEN_NAMES[$p], 'v' => $v, 'tomorrow' => $tm, 'text' => $txt[$v]];
+            }
+        } else {
+            $j = json_decode($this->GetBuffer('AQ'), true);
+            if (!isset($j['hourly'])) {
+                return $out;
+            }
+            $out['source'] = 'Open-Meteo CAMS';
+            $today = date('Y-m-d');
+            foreach (self::POLLEN_OM as $p => $field) {
+                if (!$this->ReadPropertyBoolean('P_' . $p)) {
+                    continue;
+                }
+                $mx = 0.0;
+                foreach ($j['hourly']['time'] as $i => $t) {
+                    if (substr($t, 0, 10) == $today) {
+                        $mx = max($mx, (float) ($j['hourly'][$field][$i] ?? 0));
+                    }
+                }
+                $hi = $p == 'Birke' ? 100 : 50;
+                $v = $mx < 1 ? 0 : ($mx < 10 ? 2 : ($mx < $hi ? 4 : 6));
+                $out['items'][$p] = ['name' => self::POLLEN_NAMES[$p], 'v' => $v, 'tomorrow' => null, 'text' => $txt[$v] . ' (' . round($mx) . '/m³)'];
+            }
+        }
+        return $out;
+    }
+
+    private function AirView(): array
+    {
+        $j = json_decode($this->GetBuffer('AQ'), true);
+        $c = $j['current'] ?? [];
+        $dust = 0.0;
+        $now = date('Y-m-d\TH:00');
+        $lim = date('Y-m-d\TH:00', strtotime('+24 hours'));
+        foreach ($j['hourly']['time'] ?? [] as $i => $t) {
+            if ($t >= $now && $t <= $lim) {
+                $dust = max($dust, (float) ($j['hourly']['dust'][$i] ?? 0));
+            }
+        }
+        $aqi = $c['european_aqi'] ?? null;
+        $aqiText = $aqi === null ? '–' : ($aqi <= 20 ? 'sehr gut' : ($aqi <= 40 ? 'gut' : ($aqi <= 60 ? 'mäßig' : ($aqi <= 80 ? 'schlecht' : ($aqi <= 100 ? 'sehr schlecht' : 'extrem schlecht')))));
+        return [
+            'aqi' => $aqi, 'aqiText' => $aqiText, 'pm25' => $c['pm2_5'] ?? null, 'pm10' => $c['pm10'] ?? null, 'no2' => $c['nitrogen_dioxide'] ?? null,
+            'o3' => $c['ozone'] ?? null, 'dustMax' => $dust, 'dust' => $dust < 20 ? 0 : ($dust < 50 ? 1 : ($dust < 100 ? 2 : 3)), 'uv' => $c['uv_index'] ?? null,
+        ];
+    }
+
+    private function Automation(?array $om, array $c, array $v): array
+    {
+        $a = [];
+        $edges = json_decode($this->ReadAttributeString('Edges'), true) ?: [];
+        $prev = function ($k) use ($edges) {
+            return !empty($edges[$k]);
+        };
+
+        if ($this->ReadPropertyBoolean('A_Storm')) {
+            $thr = $this->ReadPropertyInteger('A_StormGust');
+            $gNext = $this->HourlySlice($om, 'wind_gusts_10m', 0, 1);
+            $gust = max((float) ($c['gust'] ?? 0), count($gNext) ? max($gNext) : 0);
+            $alert = false;
+            foreach ($v['alerts']['list'] as $al) {
+                if ($al['level'] >= 2 && preg_match('/STURM|ORKAN|WIND|BÖEN|GEWITTER/iu', $al['event'])) {
+                    $alert = true;
+                }
+            }
+            $on = $prev('storm') ? ($gust >= $thr * 0.7 || $alert) : ($gust >= $thr || $alert);
+            $a['Storm'] = [$on, $on ? ($alert ? 'aktiv · DWD-Warnung' : 'aktiv · Böen ' . round($gust) . ' km/h') : 'aus'];
+        }
+        if ($this->ReadPropertyBoolean('A_Shading')) {
+            $thr = $this->ReadPropertyInteger('A_ShadingRadiation');
+            $minT = $this->ReadPropertyInteger('A_ShadingMinTemp');
+            $rad = (float) ($c['rad'] ?? 0);
+            foreach ($this->Facades() as $i => $f) {
+                $key = 'shade' . $i;
+                $azOk = $f['AzFrom'] <= $f['AzTo'] ? ($v['sun']['az'] >= $f['AzFrom'] && $v['sun']['az'] <= $f['AzTo'])
+                    : ($v['sun']['az'] >= $f['AzFrom'] || $v['sun']['az'] <= $f['AzTo']);
+                $sunOk = $azOk && $v['sun']['el'] >= $f['MinEl'];
+                $radOk = $prev($key) ? $rad >= $thr * 0.6 : $rad >= $thr;
+                $tOk = $minT == 0 || ($c['temp'] ?? 0) >= $minT;
+                $on = $sunOk && $radOk && $tOk && empty($a['Storm'][0]);
+                $a['Shade' . $i] = [$on, $on ? 'aktiv' : ($sunOk ? 'aus · zu wenig Sonne' : 'aus · keine Sonne auf Fassade'), $f['Name']];
+            }
+        }
+        if ($this->ReadPropertyBoolean('A_Irrigation')) {
+            $omd = $om['daily'] ?? null;
+            $deficit = null;
+            $mins = 0;
+            if ($omd !== null) {
+                $ti = array_search(date('Y-m-d'), $omd['time']);
+                if ($ti !== false && $ti > 0) {
+                    $et = (float) $omd['et0_fao_evapotranspiration'][$ti - 1] + (float) $omd['et0_fao_evapotranspiration'][$ti];
+                    $rainPast = (float) $omd['precipitation_sum'][$ti - 1] + (float) ($c['rainDay'] ?? 0);
+                    $rp = $this->HourlySlice($om, 'precipitation', 1, 24);
+                    $pp = $this->HourlySlice($om, 'precipitation_probability', 1, 24);
+                    $rainNext = 0.0;
+                    foreach ($rp as $i => $r) {
+                        $rainNext += $r * (($pp[$i] ?? 100) / 100);
+                    }
+                    $deficit = round($et - $rainPast - $rainNext, 1);
+                }
+            }
+            $on = $deficit !== null && $deficit >= $this->ReadPropertyFloat('A_IrrigationDeficit') && ($c['rainRate'] ?? 0) < 0.1 && ($c['temp'] ?? 10) > 3;
+            $mins = $on ? (int) round($deficit * $this->ReadPropertyInteger('A_IrrigationMinPerMm')) : 0;
+            $a['Irrigation'] = [$on, $on ? 'frei · ' . $mins . ' min' : ($deficit === null ? 'keine Daten' : 'gesperrt · Defizit ' . $this->Fmt($deficit, 1) . ' mm'), $mins, $deficit];
+        }
+        if ($this->ReadPropertyBoolean('A_Frost')) {
+            $thr = $this->ReadPropertyFloat('A_FrostTemp');
+            $on = ($c['temp'] !== null && $c['temp'] <= $thr) || ($v['wx']['frostMin'] !== null && $v['wx']['frostMin'] <= $thr - 1);
+            $a['Frost'] = [$on, $on ? 'aktiv' : 'bereit ab ' . $this->Fmt($thr, 0) . '°'];
+        }
+        if ($this->ReadPropertyBoolean('A_Ice')) {
+            $on = $v['wx']['iceAt'] !== null;
+            $a['Ice'] = [$on, $on ? 'Glätte ab ' . substr($v['wx']['iceAt'], 11, 5) . ' Uhr' : 'keine Glätte erwartet'];
+        }
+        if ($this->ReadPropertyBoolean('A_RainWarn')) {
+            $mins = $this->ReadPropertyInteger('A_RainWarnMinutes');
+            $nc = $v['nowcast'];
+            $on = ($c['rainRate'] ?? 0) >= 0.1 || $nc['now'] >= 0.1 || ($nc['start'] >= 0 && $nc['start'] <= $mins);
+            $a['RainWarn'] = [$on, $on ? ($nc['start'] >= 0 ? 'Regen in ' . $nc['start'] . ' min' : 'es regnet') : 'trocken'];
+        }
+        if ($this->ReadPropertyBoolean('A_Ventilation')) {
+            $in = ($c['inTemp'] !== null && $c['inHum'] !== null) ? $this->AbsHumidity($c['inTemp'], $c['inHum']) : null;
+            $out = $c['absHum'];
+            if ($in === null || $out === null) {
+                $a['Ventilate'] = [false, 'Innenwerte fehlen'];
+            } else {
+                $on = $out < $in - 1.0 && ($c['rainRate'] ?? 0) < 0.1 && ($c['temp'] ?? 10) > -10;
+                $reason = ($c['rainRate'] ?? 0) >= 0.1 ? 'es regnet' : ($out >= $in - 1.0 ? 'außen zu feucht' : 'zu kalt');
+                $a['Ventilate'] = [$on, $on ? 'lüften sinnvoll (' . $this->Fmt($out, 1) . ' < ' . $this->Fmt($in, 1) . ' g/m³)' : 'nicht lüften (' . $reason . ')'];
+            }
+        }
+        // Flanken -> Ereignis-Skript
+        $newEdges = [];
+        foreach ($a as $k => $x) {
+            $ek = $k == 'Storm' ? 'storm' : (strpos($k, 'Shade') === 0 ? 'shade' . substr($k, 5) : strtolower($k));
+            $newEdges[$ek] = (bool) $x[0];
+            if ($x[0] && !$prev($ek) && in_array($k, ['Storm', 'Frost', 'Ice', 'RainWarn'])) {
+                $this->RunEventScript('AUTOMATION', ['TRIGGER' => $k, 'TEXT' => $x[1]]);
+            }
+        }
+        if ($this->Feat('F_LateFrost') && $v['wx']['lateFrost'] && empty($edges['latefrost'])) {
+            $this->RunEventScript('SPAETFROST', ['TEXT' => 'Spätfrost in den nächsten 3 Tagen']);
+        }
+        $newEdges['latefrost'] = (bool) $v['wx']['lateFrost'];
+        $this->WriteAttributeString('Edges', json_encode($newEdges));
+        return $a;
+    }
+
+    private function Facades(): array
+    {
+        $f = json_decode($this->ReadPropertyString('Facades'), true);
+        return is_array($f) ? array_values($f) : [];
+    }
+
+    // ------------------------------------------------------------------ Variablen
+
+    private function Feat(string $f): bool
+    {
+        return $this->ReadPropertyBoolean($f);
+    }
+
+    private function VariableDefs(): array
+    {
+        $d = [];
+        $add = function ($ident, $name, $type, $profile, $cond = true, $archive = false) use (&$d) {
+            $d[] = [$ident, $name, $type, $profile, $cond, $archive];
+        };
+        $add('Tile', 'Wetter (HTML)', 3, '~HTMLBox');
+        $add('Design', 'Kachel-Hintergrund', 1, 'WPRO.Theme');
+        $add('Temperature', 'Temperatur', 2, 'WPRO.Temperature', true, true);
+        $add('FeelsLike', 'Gefühlte Temperatur', 2, 'WPRO.Temperature', $this->Feat('F_Dewpoint'), true);
+        $add('Humidity', 'Luftfeuchte', 2, 'WPRO.Humidity', true, true);
+        $add('DewPoint', 'Taupunkt', 2, 'WPRO.Temperature', $this->Feat('F_Dewpoint'), true);
+        $add('AbsHumidity', 'Absolute Feuchte', 2, 'WPRO.AbsHumidity', $this->Feat('F_Dewpoint'));
+        $add('Pressure', 'Luftdruck', 2, 'WPRO.Pressure', true, true);
+        $add('PressureTrend', 'Luftdrucktendenz 3 h', 2, 'WPRO.PressureTrend', $this->Feat('F_Trend'));
+        $add('TempTrend', 'Temperaturtrend', 2, 'WPRO.TempTrend', $this->Feat('F_Trend'));
+        $add('WeatherChange', 'Wetterumschwung', 3, '', $this->Feat('F_Trend'));
+        $add('TodayMin', 'Tiefstwert heute', 2, 'WPRO.Temperature', $this->Feat('F_Trend'));
+        $add('TodayMax', 'Höchstwert heute', 2, 'WPRO.Temperature', $this->Feat('F_Trend'));
+        $add('ClimateDeviation', 'Abweichung vom Mittel 1991–2020', 2, 'WPRO.Kelvin', $this->Feat('F_Climate'));
+        $add('WindSpeed', 'Wind', 2, 'WPRO.Wind', true, true);
+        $add('WindGust', 'Böen', 2, 'WPRO.Wind', true, true);
+        $add('WindDirection', 'Windrichtung', 2, 'WPRO.WindDirection');
+        $add('WindDirectionText', 'Windrichtung (Text)', 3, '');
+        $add('Beaufort', 'Windstärke', 1, 'WPRO.Beaufort');
+        $add('RainRate', 'Regenrate', 2, 'WPRO.RainRate', true, true);
+        $add('RainToday', 'Niederschlag heute', 2, 'WPRO.Rain', true, true);
+        $add('Radiation', 'Globalstrahlung', 2, 'WPRO.Radiation', true, true);
+        $add('UVIndex', 'UV-Index', 2, 'WPRO.UV', $this->Feat('F_UV'), true);
+        $add('CloudCover', 'Bewölkung', 1, 'WPRO.Percent');
+        $add('Visibility', 'Sichtweite', 2, 'WPRO.Km');
+        $add('Condition', 'Wetterzustand', 1, 'WPRO.WeatherCode');
+        $add('ConditionText', 'Wetterzustand (Text)', 3, '');
+        $add('DataSources', 'Verwendete Datenquellen', 3, '');
+
+        $nDays = $this->ReadPropertyBoolean('CreateDayVariables') ? $this->ReadPropertyInteger('ForecastDays') : 0;
+        for ($i = 0; $i < 16; $i++) {
+            $on = $i < $nDays;
+            $lbl = $i == 0 ? 'Heute' : ($i == 1 ? 'Morgen' : 'Tag +' . $i);
+            $add('D' . $i . '_Condition', 'Prognose ' . $lbl . ' Wetter', 1, 'WPRO.WeatherCode', $on);
+            $add('D' . $i . '_Max', 'Prognose ' . $lbl . ' Max', 2, 'WPRO.Temperature', $on);
+            $add('D' . $i . '_Min', 'Prognose ' . $lbl . ' Min', 2, 'WPRO.Temperature', $on);
+            $add('D' . $i . '_Rain', 'Prognose ' . $lbl . ' Niederschlag', 2, 'WPRO.Rain', $on);
+            $add('D' . $i . '_RainProb', 'Prognose ' . $lbl . ' Regenwahrscheinlichkeit', 1, 'WPRO.Percent', $on);
+            $add('D' . $i . '_Gust', 'Prognose ' . $lbl . ' Böen', 2, 'WPRO.Wind', $on);
+        }
+
+        $w = $this->ReadPropertyBoolean('Warnings');
+        $add('WarnLevel', 'DWD Warnstufe', 1, 'WPRO.WarnLevel', $w, true);
+        $add('WarnCount', 'DWD Anzahl Warnungen', 1, '', $w);
+        $add('WarnHeadline', 'DWD Warnung', 3, '', $w);
+        $add('WarnText', 'DWD Warntext', 3, '~TextBox', $w);
+
+        $n = $this->Feat('F_Nowcast');
+        $add('RainNowcast', 'Regen-Nowcast', 3, '', $n);
+        $add('RainStartMinutes', 'Regen beginnt in', 1, 'WPRO.Minutes', $n);
+        $add('RainEndMinutes', 'Regen endet in', 1, 'WPRO.Minutes', $n);
+
+        foreach (self::POLLEN as $p) {
+            $add('Pollen_' . $p, 'Pollen ' . self::POLLEN_NAMES[$p], 1, 'WPRO.Pollen', $this->Feat('F_Pollen') && $this->ReadPropertyBoolean('P_' . $p));
+        }
+        $aq = $this->Feat('F_AirQuality');
+        $add('AQI', 'Luftqualität (EAQI)', 1, 'WPRO.AQI', $aq, true);
+        $add('PM25', 'Feinstaub PM2.5', 2, 'WPRO.ugm3', $aq);
+        $add('PM10', 'Feinstaub PM10', 2, 'WPRO.ugm3', $aq);
+        $add('NO2', 'Stickstoffdioxid', 2, 'WPRO.ugm3', $aq);
+        $add('O3', 'Ozon', 2, 'WPRO.ugm3', $aq);
+        $add('SaharaDust', 'Saharastaub', 1, 'WPRO.Risk', $this->Feat('F_Dust'));
+
+        $sm = $this->Feat('F_SunMoon');
+        $add('Sunrise', 'Sonnenaufgang', 3, '', $sm);
+        $add('Sunset', 'Sonnenuntergang', 3, '', $sm);
+        $add('DayLength', 'Tageslänge', 3, '', $sm);
+        $add('SunAzimuth', 'Sonnenazimut', 2, 'WPRO.Degree', $sm || $this->ReadPropertyBoolean('A_Shading'));
+        $add('SunElevation', 'Sonnenhöhe', 2, 'WPRO.Degree', $sm || $this->ReadPropertyBoolean('A_Shading'));
+        $add('MoonPhase', 'Mondphase', 3, '', $sm);
+        $add('MoonIllumination', 'Mondbeleuchtung', 1, 'WPRO.Percent', $sm);
+
+        $fr = $this->Feat('F_Frost');
+        $add('GroundFrost', 'Bodenfrost', 1, 'WPRO.Risk', $fr);
+        $add('IceRisk', 'Glättegefahr', 1, 'WPRO.Risk', $fr);
+        $add('SnowLine', 'Schneefallgrenze', 1, 'WPRO.Meter', $fr);
+        $add('ThunderRisk', 'Gewitterrisiko', 1, 'WPRO.Risk', $this->Feat('F_Thunder'));
+        $add('LightningDistance', 'Blitz Entfernung', 2, 'WPRO.Km', $this->Feat('F_Lightning'));
+        $add('LightningCount', 'Blitz Anzahl', 1, '', $this->Feat('F_Lightning'));
+
+        $add('BioWeather', 'Biowetter / Wetterfühligkeit', 1, 'WPRO.Risk', $this->Feat('F_Bio'));
+        $add('Migraine', 'Migräne-Risiko', 1, 'WPRO.Risk', $this->Feat('F_Migraine'));
+        $hc = $this->Feat('F_HeatCold');
+        $add('HeatLoad', 'Hitzebelastung', 1, 'WPRO.Risk', $hc);
+        $add('ColdLoad', 'Kältebelastung', 1, 'WPRO.Risk', $hc);
+        $add('Sultriness', 'Schwüle', 1, 'WPRO.Risk', $hc);
+
+        $g = $this->Feat('F_Garden');
+        $add('SoilTemperature', 'Bodentemperatur', 2, 'WPRO.Temperature', $g);
+        $add('SoilMoisture', 'Bodenfeuchte', 1, 'WPRO.Percent', $g);
+        $add('ET0', 'Verdunstung ET₀ heute', 2, 'WPRO.Rain', $g);
+        $s = $this->Feat('F_Snow');
+        $add('SnowDepth', 'Schneehöhe', 1, 'WPRO.Cm', $s);
+        $add('SnowLoad', 'Schneelast (geschätzt)', 1, 'WPRO.SnowLoad', $s);
+        $add('LateFrost', 'Spätfrostwarnung', 0, '~Alert', $this->Feat('F_LateFrost'));
+
+        $h = $this->Feat('F_Heating');
+        $add('HDDToday', 'Heizgradtage heute', 2, 'WPRO.Kd', $h);
+        $add('HDDMonth', 'Heizgradtage Monat', 2, 'WPRO.Kd', $h);
+        $add('HDDYear', 'Heizgradtage Jahr', 2, 'WPRO.Kd', $h);
+        $add('HeatingAdvice', 'Heizempfehlung Vorlauf', 1, 'WPRO.KelvinInt', $h);
+        $add('HeatingAdviceText', 'Heizempfehlung', 3, '', $h);
+
+        $st = $this->Feat('F_Statistics');
+        $add('RainWeek', 'Niederschlag Woche', 2, 'WPRO.Rain', $st);
+        $add('RainMonth', 'Niederschlag Monat', 2, 'WPRO.Rain', $st);
+        $add('RainYear', 'Niederschlag Jahr', 2, 'WPRO.Rain', $st);
+        $add('RecordText', 'Jahresrekorde', 3, '~TextBox', $st);
+
+        $add('A_Storm', 'Sturmschutz aktiv', 0, '~Alert', $this->ReadPropertyBoolean('A_Storm'));
+        $fac = $this->ReadPropertyBoolean('A_Shading') ? $this->Facades() : [];
+        for ($i = 0; $i < 8; $i++) {
+            $add('A_Shade' . $i, 'Beschattung ' . ($fac[$i]['Name'] ?? ('Fassade ' . ($i + 1))), 0, '~Switch', $i < count($fac));
+        }
+        $add('A_Irrigation', 'Bewässerung freigegeben', 0, '~Switch', $this->ReadPropertyBoolean('A_Irrigation'));
+        $add('A_IrrigationMinutes', 'Bewässerungsdauer', 1, 'WPRO.Minutes', $this->ReadPropertyBoolean('A_Irrigation'));
+        $add('A_Frost', 'Frostschutz aktiv', 0, '~Switch', $this->ReadPropertyBoolean('A_Frost'));
+        $add('A_Ice', 'Glatteiswarnung Auffahrt', 0, '~Alert', $this->ReadPropertyBoolean('A_Ice'));
+        $add('A_RainWarn', 'Regenwarnung', 0, '~Alert', $this->ReadPropertyBoolean('A_RainWarn'));
+        $add('A_Ventilate', 'Lüftungsempfehlung', 0, '~Switch', $this->ReadPropertyBoolean('A_Ventilation'));
+        return $d;
+    }
+
+    private function MaintainAllVariables()
+    {
+        $archive = $this->ReadPropertyBoolean('Archive');
+        $acIds = IPS_GetInstanceListByModuleID(self::ARCHIVE_GUID);
+        $ac = count($acIds) ? $acIds[0] : 0;
+        foreach ($this->VariableDefs() as $pos => [$ident, $name, $type, $profile, $cond, $log]) {
+            $this->MaintainVariable($ident, $name, $type, $profile, $pos + 1, $cond);
+            if ($cond && $log && $ac > 0 && function_exists('AC_SetLoggingStatus')) {
+                $id = @$this->GetIDForIdent($ident);
+                if ($id && AC_GetLoggingStatus($ac, $id) != $archive) {
+                    AC_SetLoggingStatus($ac, $id, $archive);
+                    IPS_ApplyChanges($ac);
+                }
+            }
+        }
+    }
+
+    private function SetIf(string $ident, $value)
+    {
+        $id = @$this->GetIDForIdent($ident);
+        if (!$id || $value === null) {
+            return;
+        }
+        $type = IPS_GetVariable($id)['VariableType'];
+        switch ($type) {
+            case 0:
+                $value = (bool) $value;
+                break;
+            case 1:
+                $value = (int) round((float) $value);
+                break;
+            case 2:
+                $value = (float) $value;
+                break;
+            default:
+                $value = (string) $value;
+        }
+        if (GetValue($id) !== $value) {
+            $this->SetValue($ident, $value);
+        }
+    }
+
+    private function WriteVariables(array $v)
+    {
+        $c = $v['c'];
+        $this->SetIf('Temperature', $c['temp'] !== null ? round($c['temp'], 1) : null);
+        $this->SetIf('FeelsLike', $c['feels']);
+        $this->SetIf('Humidity', $c['hum']);
+        $this->SetIf('DewPoint', $c['dew']);
+        $this->SetIf('AbsHumidity', $c['absHum']);
+        $this->SetIf('Pressure', $c['press'] !== null ? round($c['press'], 1) : null);
+        $this->SetIf('PressureTrend', $v['trend']['press3']);
+        $this->SetIf('TempTrend', $v['trend']['temp']);
+        $this->SetIf('WeatherChange', $v['trend']['text']);
+        $this->SetIf('TodayMin', $v['stats']['min']);
+        $this->SetIf('TodayMax', $v['stats']['max']);
+        $this->SetIf('ClimateDeviation', $v['clim']['dev'] ?? null);
+        $this->SetIf('WindSpeed', $c['wind'] !== null ? round($c['wind'], 1) : null);
+        $this->SetIf('WindGust', $c['gust'] !== null ? round($c['gust'], 1) : null);
+        $this->SetIf('WindDirection', $c['dir']);
+        $this->SetIf('WindDirectionText', $c['dir'] !== null ? $this->DirText((float) $c['dir']) : null);
+        $this->SetIf('Beaufort', $c['wind'] !== null ? $this->Beaufort((float) $c['wind']) : null);
+        $this->SetIf('RainRate', $c['rainRate']);
+        $this->SetIf('RainToday', $c['rainDay']);
+        $this->SetIf('Radiation', $c['rad']);
+        $this->SetIf('UVIndex', $c['uv']);
+        $this->SetIf('CloudCover', $c['cloud']);
+        $this->SetIf('Visibility', $c['vis'] !== null ? round($c['vis'] / 1000, 1) : null);
+        $this->SetIf('Condition', $c['code']);
+        $this->SetIf('ConditionText', $c['code'] !== null ? $this->CodeText((int) $c['code']) : null);
+        $names = ['station' => 'Station', 'dwd' => 'DWD', 'model' => 'Modell', 'owm' => 'OpenWeatherMap', 'meteoblue' => 'meteoblue', 'tomorrow' => 'Tomorrow.io', 'pirate' => 'Pirate Weather', 'visualcrossing' => 'Visual Crossing', 'netatmo_public' => 'Netatmo-Nachbarn', 'max' => 'Max', '' => '–'];
+        $parts = [];
+        foreach ($c['used'] as $k => $s) {
+            $parts[] = $k . ': ' . ($names[$s] ?? $s);
+        }
+        $this->SetIf('DataSources', implode(', ', $parts));
+
+        foreach ($v['days'] as $i => $d) {
+            if ($i >= 16) {
+                break;
+            }
+            $this->SetIf('D' . $i . '_Condition', $d['code']);
+            $this->SetIf('D' . $i . '_Max', $d['tmax']);
+            $this->SetIf('D' . $i . '_Min', $d['tmin']);
+            $this->SetIf('D' . $i . '_Rain', $d['rain']);
+            $this->SetIf('D' . $i . '_RainProb', $d['prob']);
+            $this->SetIf('D' . $i . '_Gust', $d['gust']);
+        }
+
+        $al = $v['alerts'];
+        $this->SetIf('WarnLevel', $al['max']);
+        $this->SetIf('WarnCount', count($al['list']));
+        $this->SetIf('WarnHeadline', count($al['list']) ? $al['list'][0]['headline'] : 'Keine Warnungen');
+        $txt = [];
+        foreach ($al['list'] as $a) {
+            $txt[] = $a['headline'] . "\n" . $a['text'];
+        }
+        $this->SetIf('WarnText', implode("\n\n", $txt));
+
+        $this->SetIf('RainNowcast', $v['nowcast']['text']);
+        $this->SetIf('RainStartMinutes', $v['nowcast']['start']);
+        $this->SetIf('RainEndMinutes', $v['nowcast']['end']);
+
+        foreach ($v['pollen']['items'] as $p => $x) {
+            $this->SetIf('Pollen_' . $p, $x['v']);
+        }
+        $air = $v['air'];
+        $this->SetIf('AQI', $air['aqi']);
+        $this->SetIf('PM25', $air['pm25']);
+        $this->SetIf('PM10', $air['pm10']);
+        $this->SetIf('NO2', $air['no2']);
+        $this->SetIf('O3', $air['o3']);
+        $this->SetIf('SaharaDust', $air['dust']);
+
+        $s = $v['sun'];
+        $this->SetIf('Sunrise', $s['rise'] ? date('H:i', $s['rise']) : '–');
+        $this->SetIf('Sunset', $s['set'] ? date('H:i', $s['set']) : '–');
+        $this->SetIf('DayLength', $s['len'] ? sprintf('%d h %02d min', intdiv($s['len'], 3600), intdiv($s['len'] % 3600, 60)) : '–');
+        $this->SetIf('SunAzimuth', $s['az']);
+        $this->SetIf('SunElevation', $s['el']);
+        $this->SetIf('MoonPhase', $s['phase']);
+        $this->SetIf('MoonIllumination', $s['illum']);
+
+        $w = $v['wx'];
+        $this->SetIf('GroundFrost', $w['groundFrost']);
+        $this->SetIf('IceRisk', $w['iceRisk']);
+        $this->SetIf('SnowLine', $w['snowLine']);
+        $this->SetIf('ThunderRisk', $w['thunder']);
+        $this->SetIf('LightningDistance', $c['lDist']);
+        $this->SetIf('LightningCount', $c['lCount']);
+        $this->SetIf('BioWeather', $w['bio']);
+        $this->SetIf('Migraine', $w['migraine']);
+        $this->SetIf('HeatLoad', $w['heat']);
+        $this->SetIf('ColdLoad', $w['cold']);
+        $this->SetIf('Sultriness', $w['sultry']);
+        $this->SetIf('SoilTemperature', $w['soilTemp']);
+        $this->SetIf('SoilMoisture', $w['soilMoist']);
+        $this->SetIf('ET0', $w['et0']);
+        $this->SetIf('SnowDepth', $w['snowNow']);
+        $this->SetIf('SnowLoad', $w['snowLoad']);
+        $this->SetIf('LateFrost', $w['lateFrost']);
+
+        $h = $v['heat'];
+        $this->SetIf('HDDToday', $h['hddToday']);
+        $this->SetIf('HDDMonth', $h['hddMonth']);
+        $this->SetIf('HDDYear', $h['hddYear']);
+        $this->SetIf('HeatingAdvice', $h['k']);
+        $this->SetIf('HeatingAdviceText', $h['text']);
+
+        $st = $v['stats'];
+        $this->SetIf('RainWeek', $st['rainWeek']);
+        $this->SetIf('RainMonth', $st['rainMonth']);
+        $this->SetIf('RainYear', $st['rainYear']);
+        $this->SetIf('RecordText', $this->RecordLines($st['rec']));
+
+        foreach ($v['auto'] as $k => $x) {
+            $this->SetIf('A_' . $k, $x[0]);
+        }
+        if (isset($v['auto']['Irrigation'])) {
+            $this->SetIf('A_IrrigationMinutes', $v['auto']['Irrigation'][2]);
+        }
+    }
+
+    private function RecordLines(array $r): string
+    {
+        $l = [];
+        if (isset($r['tmax'])) {
+            $l[] = 'Höchste Temperatur: ' . $this->Fmt($r['tmax'][0], 1) . ' °C am ' . $r['tmax'][1];
+        }
+        if (isset($r['tmin'])) {
+            $l[] = 'Tiefste Temperatur: ' . $this->Fmt($r['tmin'][0], 1) . ' °C am ' . $r['tmin'][1];
+        }
+        if (isset($r['gust'])) {
+            $l[] = 'Stärkste Böe: ' . $r['gust'][0] . ' km/h am ' . $r['gust'][1];
+        }
+        if (isset($r['rain'])) {
+            $l[] = 'Höchste Tagesregenmenge: ' . $this->Fmt($r['rain'][0], 1) . ' mm am ' . $r['rain'][1];
+        }
+        return implode("\n", $l);
+    }
+
+    private function CreateProfiles()
+    {
+        $this->Profile('WPRO.Temperature', 2, '', ' °C', 1);
+        $this->Profile('WPRO.Humidity', 2, '', ' %', 0);
+        $this->Profile('WPRO.AbsHumidity', 2, '', ' g/m³', 1);
+        $this->Profile('WPRO.Pressure', 2, '', ' hPa', 1);
+        $this->Profile('WPRO.PressureTrend', 2, '', ' hPa/3h', 1);
+        $this->Profile('WPRO.TempTrend', 2, '', ' °C/h', 1);
+        $this->Profile('WPRO.Kelvin', 2, '', ' K', 1);
+        $this->Profile('WPRO.KelvinInt', 1, '', ' K', 0);
+        $this->Profile('WPRO.Wind', 2, '', ' km/h', 0);
+        $this->Profile('WPRO.WindDirection', 2, '', ' °', 0);
+        $this->Profile('WPRO.Beaufort', 1, '', ' Bft', 0);
+        $this->Profile('WPRO.RainRate', 2, '', ' mm/h', 1);
+        $this->Profile('WPRO.Rain', 2, '', ' mm', 1);
+        $this->Profile('WPRO.Radiation', 2, '', ' W/m²', 0);
+        $this->Profile('WPRO.UV', 2, '', '', 1);
+        $this->Profile('WPRO.Percent', 1, '', ' %', 0);
+        $this->Profile('WPRO.Km', 2, '', ' km', 1);
+        $this->Profile('WPRO.Cm', 1, '', ' cm', 0);
+        $this->Profile('WPRO.Meter', 1, '', ' m', 0);
+        $this->Profile('WPRO.Degree', 2, '', ' °', 1);
+        $this->Profile('WPRO.Minutes', 1, '', ' min', 0);
+        $this->Profile('WPRO.ugm3', 2, '', ' µg/m³', 0);
+        $this->Profile('WPRO.SnowLoad', 1, '', ' kg/m²', 0);
+        $this->Profile('WPRO.Kd', 2, '', ' Kd', 1);
+        $this->Profile('WPRO.AQI', 1, '', '', 0);
+        $this->Profile('WPRO.Theme', 1, '', '', 0, [[0, 'Dunkel', 0x151F2B], [1, 'Hell', 0xFFFFFF], [2, 'Automatisch (Tag/Nacht)', -1]]);
+        $this->Profile('WPRO.WarnLevel', 1, '', '', 0, [
+            [0, 'Keine Warnung', 0x3FB950], [1, 'Wetterwarnung', 0xFFEB3B], [2, 'Markantes Wetter', 0xFB8C00], [3, 'Unwetter', 0xE53935], [4, 'Extremes Unwetter', 0x880E4F]]);
+        $this->Profile('WPRO.Risk', 1, '', '', 0, [
+            [0, 'keine', 0x3FB950], [1, 'gering', 0x8BC34A], [2, 'mäßig', 0xFFC107], [3, 'hoch', 0xFB8C00], [4, 'sehr hoch', 0xE53935]]);
+        $this->Profile('WPRO.Pollen', 1, '', '', 0, [
+            [0, 'keine', 0x3FB950], [1, 'keine bis gering', 0x8BC34A], [2, 'gering', 0xCDDC39], [3, 'gering bis mittel', 0xFFEB3B],
+            [4, 'mittel', 0xFFC107], [5, 'mittel bis hoch', 0xFB8C00], [6, 'hoch', 0xE53935]]);
+        $assoc = [];
+        foreach ([0, 1, 2, 3, 45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 68, 71, 73, 75, 77, 80, 81, 82, 85, 86, 89, 95, 96, 99] as $code) {
+            $assoc[] = [$code, $this->CodeText($code), -1];
+        }
+        $this->Profile('WPRO.WeatherCode', 1, '', '', 0, $assoc);
+    }
+
+    private function Profile(string $name, int $type, string $prefix, string $suffix, int $digits, array $assoc = [])
+    {
+        if (!IPS_VariableProfileExists($name)) {
+            IPS_CreateVariableProfile($name, $type);
+        }
+        IPS_SetVariableProfileText($name, $prefix, $suffix);
+        if ($type == 2) {
+            IPS_SetVariableProfileDigits($name, $digits);
+        }
+        foreach ($assoc as $a) {
+            IPS_SetVariableProfileAssociation($name, $a[0], $a[1], '', $a[2]);
+        }
+    }
+
+    // ------------------------------------------------------------------ Hilfen
+
+    private function GetLatLon(): ?array
+    {
+        $loc = json_decode($this->ReadPropertyString('Location'), true);
+        $lat = (float) ($loc['latitude'] ?? 0);
+        $lon = (float) ($loc['longitude'] ?? 0);
+        if ($lat == 0 && $lon == 0) {
+            $ids = IPS_GetInstanceListByModuleID(self::LOCATION_GUID);
+            if (count($ids)) {
+                $l = json_decode(IPS_GetProperty($ids[0], 'Location'), true);
+                $lat = (float) ($l['latitude'] ?? 0);
+                $lon = (float) ($l['longitude'] ?? 0);
+            }
+        }
+        if ($lat == 0 && $lon == 0) {
+            return null;
+        }
+        return [round($lat, 4), round($lon, 4)];
+    }
+
+    private function Fmt($v, int $digits = 1): string
+    {
+        if ($v === null) {
+            return '–';
+        }
+        return number_format((float) $v, $digits, ',', '.');
+    }
+
+    private function DirText(float $deg): string
+    {
+        $d = ['N', 'NNO', 'NO', 'ONO', 'O', 'OSO', 'SO', 'SSO', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+        return $d[(int) round(fmod($deg + 360, 360) / 22.5) % 16];
+    }
+
+    private function Beaufort(float $kmh): int
+    {
+        foreach ([1, 6, 12, 20, 29, 39, 50, 62, 75, 89, 103, 118] as $i => $lim) {
+            if ($kmh < $lim) {
+                return $i;
+            }
+        }
+        return 12;
+    }
+
+    private function CodeText(int $c): string
+    {
+        $t = [0 => 'Klar', 1 => 'Überwiegend klar', 2 => 'Teilweise bewölkt', 3 => 'Bedeckt', 45 => 'Nebel', 48 => 'Nebel mit Reif',
+            51 => 'Leichter Nieselregen', 53 => 'Nieselregen', 55 => 'Starker Nieselregen', 56 => 'Gefrierender Nieselregen', 57 => 'Starker gefrierender Nieselregen',
+            61 => 'Leichter Regen', 63 => 'Regen', 65 => 'Starker Regen', 66 => 'Gefrierender Regen', 67 => 'Starker gefrierender Regen', 68 => 'Schneeregen',
+            71 => 'Leichter Schneefall', 73 => 'Schneefall', 75 => 'Starker Schneefall', 77 => 'Schneegriesel', 80 => 'Leichte Regenschauer',
+            81 => 'Regenschauer', 82 => 'Heftige Regenschauer', 85 => 'Schneeschauer', 86 => 'Starke Schneeschauer', 89 => 'Hagel',
+            95 => 'Gewitter', 96 => 'Gewitter mit Hagel', 99 => 'Schweres Gewitter mit Hagel'];
+        return $t[$c] ?? 'Unbekannt';
+    }
+
+    // ------------------------------------------------------------------ Darstellung
+
+    private $iconCache = [];
+
+    private function Icon(int $code, bool $day = true, int $size = 48): string
+    {
+        $svg = $this->IconSetSvg('fluent3d', $code, $day, $size);
+        if ($svg !== '') {
+            return $svg;
+        }
+        // Ersatz, falls die Bilddateien fehlen: einfache Linien-Piktogramme
+        $style = 'color';
+        $line = $style == 'line';
+        $lt = $this->lightTheme;
+        $sun = $line ? 'currentColor' : ($lt ? '#f0a000' : '#ffc94d');
+        $moon = $line ? 'currentColor' : ($lt ? '#7d8fa3' : '#c9d6e3');
+        $cloud = $line ? 'currentColor' : ($lt ? '#8496ab' : '#b8c7d6');
+        $rain = $line ? 'currentColor' : ($lt ? '#1f6fd1' : '#5fb0ff');
+        $snow = $line ? 'currentColor' : ($lt ? '#6b8299' : '#e8eef5');
+        $bolt = $line ? 'currentColor' : ($lt ? '#e0a100' : '#ffd84d');
+        $g = '';
+        $sunFull = '<circle cx="32" cy="32" r="11" stroke="' . $sun . '"/><path stroke="' . $sun . '" d="M32 10v5M32 49v5M10 32h5M49 32h5M16 16l4 4M44 44l4 4M48 16l-4 4M20 44l-4 4"/>';
+        $moonFull = '<path stroke="' . $moon . '" d="M40 14a17 17 0 1 0 10 26 13 13 0 0 1-10-26z"/>';
+        $sunSmall = '<circle cx="24" cy="22" r="9" stroke="' . $sun . '"/><path stroke="' . $sun . '" d="M24 6v4M10 22H6M13 11l3 3M35 11l-3 3"/>';
+        $moonSmall = '<path stroke="' . $moon . '" d="M28 8a12 12 0 1 0 8 19 9 9 0 0 1-8-19z"/>';
+        $cl = '<path stroke="' . $cloud . '" fill="var(--wp-card,#151f2b)" d="M20 46h26a9 9 0 0 0 0-18 12 12 0 0 0-23 3 7.5 7.5 0 0 0-3 15z"/>';
+        $drops = function ($n) use ($rain) {
+            $p = ['M26 52l-2 5', 'M34 52l-2 5', 'M42 52l-2 5'];
+            return '<path stroke="' . $rain . '" d="' . implode(' ', array_slice($p, 0, $n)) . '"/>';
+        };
+        $flakes = '<path stroke="' . $snow . '" stroke-width="4" d="M26 53h.01M34 56h.01M42 53h.01M30 60h.01M38 60h.01"/>';
+        $hail = '<circle cx="27" cy="56" r="2" fill="' . $snow . '" stroke="none"/><circle cx="41" cy="56" r="2" fill="' . $snow . '" stroke="none"/>';
+        $bl = '<path stroke="' . $bolt . '" d="M34 46l-5 8h6l-4 8"/>';
+        $fog = '<path stroke="' . $cloud . '" d="M14 30h36M10 38h44M14 46h36"/>';
+        $small = $day ? $sunSmall : $moonSmall;
+        if ($code == 0) {
+            $g = $day ? $sunFull : $moonFull;
+        } elseif ($code == 1 || $code == 2) {
+            $g = $small . $cl;
+        } elseif ($code == 3) {
+            $g = $cl;
+        } elseif ($code == 45 || $code == 48) {
+            $g = $fog;
+        } elseif ($code >= 51 && $code <= 55) {
+            $g = $cl . $drops(2);
+        } elseif (in_array($code, [56, 57, 66, 67, 68])) {
+            $g = $cl . $drops(1) . '<path stroke="' . $snow . '" stroke-width="4" d="M42 55h.01M34 59h.01"/>';
+        } elseif ($code >= 61 && $code <= 65) {
+            $g = $cl . $drops($code == 61 ? 2 : 3);
+        } elseif ($code >= 71 && $code <= 77) {
+            $g = $cl . $flakes;
+        } elseif ($code >= 80 && $code <= 82) {
+            $g = $small . $cl . $drops($code == 80 ? 2 : 3);
+        } elseif ($code == 85 || $code == 86) {
+            $g = $small . $cl . $flakes;
+        } elseif ($code == 89) {
+            $g = $cl . $hail;
+        } elseif ($code >= 95) {
+            $g = $cl . $bl . ($code >= 96 ? $hail : '');
+        } else {
+            $g = $cl;
+        }
+        return '<svg width="' . $size . '" height="' . $size . '" viewBox="0 0 64 64" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="'
+            . htmlspecialchars($this->CodeText($code)) . '">' . $g . '</svg>';
+    }
+
+    private function IconSetSvg(string $style, int $code, bool $day, int $size): string
+    {
+        $dn = $day ? 'day' : 'night';
+        if ($style == 'fluent3d') {
+            if ($code == 0) {
+                $n = 'clear-' . $dn;
+            } elseif ($code == 1 || $code == 2) {
+                $n = $day ? ($code == 1 ? 'partly-cloudy-day' : 'mostly-cloudy-day') : 'partly-cloudy-night';
+            } elseif ($code == 3) {
+                $n = 'overcast';
+            } elseif ($code == 45 || $code == 48) {
+                $n = 'fog';
+            } elseif ($code >= 51 && $code <= 65) {
+                $n = 'rain';
+            } elseif (in_array($code, [66, 67, 68]) || ($code >= 71 && $code <= 77) || $code == 85 || $code == 86) {
+                $n = 'snow';
+            } elseif ($code >= 80 && $code <= 82) {
+                $n = 'showers-' . $dn;
+            } elseif ($code == 89 || $code >= 95) {
+                $n = 'thunder';
+            } else {
+                $n = 'overcast';
+            }
+            $key = 'fluent3d/' . $n;
+            if (!isset($this->iconCache[$key])) {
+                $file = __DIR__ . '/icons/' . $key . '.png';
+                $this->iconCache[$key] = file_exists($file) ? base64_encode(file_get_contents($file)) : '';
+            }
+            if ($this->iconCache[$key] === '') {
+                return '';
+            }
+            return '<img class="wp3d" src="data:image/png;base64,' . $this->iconCache[$key] . '" width="' . $size . '" height="' . $size . '" alt="' . htmlspecialchars($this->CodeText($code)) . '" style="filter:drop-shadow(0 4px 6px rgba(0,0,0,.25))">';
+        }
+        if ($style == 'weathericons') {
+            if ($code == 0) {
+                $f = $day ? 'f00d' : 'f02e';
+            } elseif ($code <= 2) {
+                $f = $day ? 'f002' : 'f086';
+            } elseif ($code == 3) {
+                $f = 'f013';
+            } elseif ($code == 45 || $code == 48) {
+                $f = 'f014';
+            } elseif ($code >= 51 && $code <= 55) {
+                $f = 'f01c';
+            } elseif (in_array($code, [56, 57, 66, 67, 68])) {
+                $f = 'f0b5';
+            } elseif ($code >= 61 && $code <= 65) {
+                $f = 'f019';
+            } elseif ($code >= 71 && $code <= 77) {
+                $f = 'f01b';
+            } elseif ($code >= 80 && $code <= 82) {
+                $f = $day ? 'f009' : 'f029';
+            } elseif ($code == 85 || $code == 86) {
+                $f = $day ? 'f00a' : 'f02a';
+            } elseif ($code == 89) {
+                $f = 'f015';
+            } elseif ($code >= 95) {
+                $f = 'f01e';
+            } else {
+                $f = 'f013';
+            }
+            $file = __DIR__ . '/icons/wi/' . $f . '.svg';
+            if (!file_exists($file)) {
+                return '';
+            }
+            $svg = file_get_contents($file);
+            return str_replace('<svg ', '<svg width="' . $size . '" height="' . $size . '" role="img" aria-label="' . htmlspecialchars($this->CodeText($code)) . '" ', $svg);
+        }
+        if ($code == 0) {
+            $n = 'clear-' . $dn;
+        } elseif ($code <= 2) {
+            $n = 'partly-cloudy-' . $dn;
+        } elseif ($code == 3) {
+            $n = 'overcast';
+        } elseif ($code == 45 || $code == 48) {
+            $n = 'fog';
+        } elseif ($code >= 51 && $code <= 55) {
+            $n = 'drizzle';
+        } elseif (in_array($code, [56, 57, 66, 67, 68])) {
+            $n = 'sleet';
+        } elseif ($code >= 61 && $code <= 65) {
+            $n = 'rain';
+        } elseif ($code >= 71 && $code <= 77) {
+            $n = 'snow';
+        } elseif ($code >= 80 && $code <= 82) {
+            $n = 'partly-cloudy-' . $dn . '-rain';
+        } elseif ($code == 85 || $code == 86) {
+            $n = 'partly-cloudy-' . $dn . '-snow';
+        } elseif ($code == 89) {
+            $n = 'hail';
+        } elseif ($code >= 95) {
+            $n = 'thunderstorms-' . $dn . '-rain';
+        } else {
+            $n = 'overcast';
+        }
+        $dir = $style == 'meteocons_fill' ? 'fill' : 'line';
+        $key = $dir . '/' . $n;
+        if (!isset($this->iconCache[$key])) {
+            $file = __DIR__ . '/icons/' . $key . '.svg';
+            $this->iconCache[$key] = file_exists($file) ? base64_encode(file_get_contents($file)) : '';
+        }
+        if ($this->iconCache[$key] === '') {
+            return '';
+        }
+        // Als Bild eingebunden, damit sich die Farbverläufe mehrerer Piktogramme nicht gegenseitig stören
+        // Meteocons haben viel Innenabstand: größer zeichnen, Platzbedarf bleibt gleich
+        $big = (int) round($size * 1.5);
+        $m = (int) round(($big - $size) / 2);
+        return '<img class="wpi" src="data:image/svg+xml;base64,' . $this->iconCache[$key] . '" width="' . $big . '" height="' . $big . '" style="margin:-' . $m . 'px" alt="' . htmlspecialchars($this->CodeText($code)) . '">';
+    }
+
+    /** Foto je Wetterlage aus dem eingestellten Ordner (Dateiname = Wetterlage, jpg/png/webp) */
+    private function PhotoFor(int $code, bool $day): string
+    {
+        if ($this->ReadPropertyString('ImageStyle') != 'b') {
+            return '';
+        }
+        $dir = rtrim($this->ReadPropertyString('PhotoFolder'), '/\\');
+        if ($dir === '') {
+            $dir = rtrim(IPS_GetKernelDir(), '/\\') . DIRECTORY_SEPARATOR . 'media' . DIRECTORY_SEPARATOR . 'wetterpro';
+        }
+        if ($code == 0) {
+            $names = [$day ? 'klar-tag' : 'klar-nacht', 'klar'];
+        } elseif ($code <= 2) {
+            $names = [$day ? 'wolkig-tag' : 'wolkig-nacht', 'wolkig'];
+        } elseif ($code == 3) {
+            $names = ['bedeckt', 'wolkig'];
+        } elseif ($code == 45 || $code == 48) {
+            $names = ['nebel', 'bedeckt'];
+        } elseif ($code >= 95 || $code == 89) {
+            $names = ['gewitter', 'regen'];
+        } elseif (($code >= 71 && $code <= 77) || $code == 85 || $code == 86 || $code == 68) {
+            $names = ['schnee', 'bedeckt'];
+        } else {
+            $names = ['regen', 'bedeckt'];
+        }
+        if (!$day) {
+            $names[] = 'nacht';
+        }
+        foreach ($names as $n) {
+            foreach (['jpg' => 'jpeg', 'jpeg' => 'jpeg', 'png' => 'png', 'webp' => 'webp'] as $ext => $mime) {
+                $f = $dir . DIRECTORY_SEPARATOR . $n . '.' . $ext;
+                if (is_file($f)) {
+                    $key = 'photo:' . $f . filemtime($f);
+                    if (!isset($this->iconCache[$key])) {
+                        $this->iconCache[$key] = 'data:image/' . $mime . ';base64,' . base64_encode(file_get_contents($f));
+                    }
+                    return $this->iconCache[$key];
+                }
+            }
+        }
+        return '';
+    }
+
+    private function MoonSvg(float $age, int $size = 36): string
+    {
+        $syn = 29.530588853;
+        $r = 15;
+        $cx = 18;
+        $phi = 2 * M_PI * $age / $syn;
+        $rx = round(abs(cos($phi)) * $r, 2);
+        $waxing = $age < $syn / 2;
+        $illum = (1 - cos($phi)) / 2;
+        if ($waxing) {
+            $path = 'M18 3A15 15 0 0 1 18 33A' . $rx . ' 15 0 0 ' . ($illum < 0.5 ? 0 : 1) . ' 18 3z';
+        } else {
+            $path = 'M18 3A15 15 0 0 0 18 33A' . $rx . ' 15 0 0 ' . ($illum < 0.5 ? 1 : 0) . ' 18 3z';
+        }
+        return '<svg width="' . $size . '" height="' . $size . '" viewBox="0 0 36 36" aria-hidden="true"><circle cx="' . $cx . '" cy="18" r="' . $r . '" fill="#2d3f55"/><path d="' . $path . '" fill="#e8eef5"/></svg>';
+    }
+
+    private function RadarSvg(array $r): string
+    {
+        $w = (int) $r['w'];
+        $h = (int) $r['h'];
+        if ($w == 0 || $h == 0) {
+            return '';
+        }
+        $colors = [1 => '#2f7fd8', 2 => '#38c172', 3 => '#f6c343', 4 => '#f08c2e', 5 => '#d63c3c'];
+        $rects = '';
+        foreach ($r['grid'] as $y => $row) {
+            $len = strlen($row);
+            $x = 0;
+            while ($x < $len) {
+                $l = (int) $row[$x];
+                $s = $x;
+                while ($x < $len && (int) $row[$x] == $l) {
+                    $x++;
+                }
+                if ($l > 0) {
+                    $rects .= '<rect x="' . $s . '" y="' . $y . '" width="' . ($x - $s) . '" height="1" fill="' . $colors[$l] . '"/>';
+                }
+            }
+        }
+        $px = round((float) $r['px'], 1);
+        $py = round((float) $r['py'], 1);
+        return '<svg viewBox="0 0 ' . $w . ' ' . $h . '" preserveAspectRatio="xMidYMid meet" style="width:100%;height:170px;display:block" role="img" aria-label="Regenradar">'
+            . '<rect width="' . $w . '" height="' . $h . '" fill="var(--wp-radar,#1f2c22)"/>' . $rects
+            . '<circle cx="' . $px . '" cy="' . $py . '" r="10" fill="none" stroke="#9fb0c2" stroke-width=".3" stroke-dasharray="1 1"/>'
+            . '<circle cx="' . $px . '" cy="' . $py . '" r="20" fill="none" stroke="#9fb0c2" stroke-width=".3" stroke-dasharray="1 1"/>'
+            . '<circle cx="' . $px . '" cy="' . $py . '" r="1.2" fill="#fff"/><text x="1" y="4" font-size="3" fill="#9fb0c2">N ↑ · Ringe 10/20 km</text></svg>';
+    }
+
+    private function Render(array $v)
+    {
+        $c = $v['c'];
+        $mode = (int) $this->GetValue('Design');
+        $dark = $mode == 2 ? !(($v['sun']['el'] ?? -1) > -6) : $mode == 0;
+        $this->lightTheme = !$dark;
+        $vars = $dark
+            ? '--wp-bg:#0b1118;--wp-card:#151f2b;--wp-card2:#1b2836;--wp-line:#223042;--wp-text:#e8eef5;--wp-mut:#9fb0c2;--wp-radar:#1f2c22'
+            : '--wp-bg:#eef1f5;--wp-card:#ffffff;--wp-card2:#f4f6f9;--wp-line:#dfe4ea;--wp-text:#1d2733;--wp-mut:#5d6a79;--wp-radar:#e3eee5';
+        $css = '<style>.wp{' . $vars . ';background:var(--wp-bg);color:var(--wp-text);font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:16px;display:flex;flex-direction:column;gap:14px;box-sizing:border-box}'
+            . '.wp *{box-sizing:border-box}.wp .card{background:var(--wp-card);border:1px solid var(--wp-line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:9px;min-width:0}'
+            . '.wp .lbl{font-size:11px;color:var(--wp-mut);text-transform:uppercase;letter-spacing:.06em;font-weight:600}'
+            . '.wp .src{font-size:10px;color:var(--wp-mut);background:var(--wp-card2);border-radius:999px;padding:2px 8px;white-space:nowrap}'
+            . '.wp .hd{display:flex;justify-content:space-between;align-items:center;gap:8px}.wp .row{display:flex;justify-content:space-between;gap:8px;font-size:13px}'
+            . '.wp .mut{color:var(--wp-mut)}.wp .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}'
+            . '.wp .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px}.wp .kv b{display:block;font-size:19px;font-weight:600}'
+            . '.wp .fc{display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:8px}'
+            . '.wp .day{background:var(--wp-card2);border-radius:10px;padding:10px 6px;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center}'
+            . '.wp button{border:1px solid var(--wp-line);background:var(--wp-card);color:var(--wp-text);border-radius:999px;padding:6px 12px;font-family:inherit;font-weight:600;font-size:12px;cursor:pointer;min-height:32px}'
+            . '.wp button.on{background:#2f7fd8;border-color:#2f7fd8;color:#fff}.wp .bar{height:7px;background:var(--wp-line);border-radius:6px;overflow:hidden}.wp .bar i{display:block;height:7px;border-radius:6px}.wp .photo .mut,.wp .photo .src,.wp .photo b[style*=color],.wp .photo div[style*=color]{color:#f1f5f9!important}.wp .photo .src{background:rgba(0,0,0,.35)}'
+            . ($dark ? '' : '.wp img.wpi{filter:drop-shadow(0 0 1px rgba(29,39,51,.55)) drop-shadow(0 1px 2px rgba(29,39,51,.25))}') . '</style>';
+
+        $place = $this->ReadPropertyString('PlaceName');
+        $html = $css . '<div class="wp">';
+        // Kopf
+        $srcNames = ['station' => 'Eigene Station', 'dwd' => 'DWD ' . $c['dwdStation'], 'model' => 'Open-Meteo', 'owm' => 'OpenWeatherMap', 'meteoblue' => 'meteoblue', 'tomorrow' => 'Tomorrow.io', 'pirate' => 'Pirate Weather', 'visualcrossing' => 'Visual Crossing', 'netatmo_public' => 'Netatmo-Nachbarn', 'max' => 'Max', '' => ''];
+        $chips = '';
+        foreach (array_unique(array_values($c['used'])) as $s) {
+            if ($s !== '') {
+                $chips .= '<span class="src">' . htmlspecialchars(trim($srcNames[$s] ?? $s)) . '</span>';
+            }
+        }
+        $html .= '<div class="hd"><div><div style="font-size:20px;font-weight:700">Wetter' . ($place !== '' ? ' · ' . htmlspecialchars($place) : '') . '</div>'
+            . '<div class="mut" style="font-size:12px">' . $this->DateDe(time()) . ' · aktualisiert ' . date('H:i') . ' Uhr</div></div><div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;align-items:center">' . $chips
+            . '<button class="' . ($mode == 0 ? 'on' : '') . '" onclick="wproTheme(0)" aria-label="Dunkler Hintergrund">Dunkel</button>'
+            . '<button class="' . ($mode == 1 ? 'on' : '') . '" onclick="wproTheme(1)" aria-label="Heller Hintergrund">Hell</button>'
+            . '<button class="' . ($mode == 2 ? 'on' : '') . '" onclick="wproTheme(2)" aria-label="Automatisch nach Tag und Nacht">Auto</button></div></div>';
+
+        // Warnungen
+        if ($this->ReadPropertyBoolean('Warnings')) {
+            foreach (array_slice($v['alerts']['list'], 0, 3) as $a) {
+                $col = self::WARN_COLORS[$a['level']];
+                $fg = $a['level'] == 1 ? '#1d2733' : '#fff';
+                $html .= '<div style="background:' . $col . ';color:' . $fg . ';border-radius:12px;padding:10px 14px;display:flex;flex-direction:column;gap:2px">'
+                    . '<b style="font-size:14px">' . htmlspecialchars($a['headline']) . '</b><span style="font-size:12px;opacity:.9">DWD · Stufe ' . $a['level']
+                    . ($a['onset'] ? ' · ' . $this->WeekdayDe($a['onset']) . ' ' . date('H:i', $a['onset']) : '') . ($a['expires'] ? ' bis ' . $this->WeekdayDe($a['expires']) . ' ' . date('H:i', $a['expires']) : '') . '</span></div>';
+            }
+        }
+
+        // Aktuell
+        $st = $v['stats'];
+        $tr = $v['trend'];
+        $trendHtml = '';
+        if ($this->Feat('F_Trend') && $tr['temp'] !== null) {
+            $arrow = $tr['temp'] > 0.2 ? '↗ steigend' : ($tr['temp'] < -0.2 ? '↘ fallend' : '→ gleichbleibend');
+            $trendHtml = '<div style="font-size:12px;font-weight:600;color:' . ($tr['temp'] < -0.2 ? '#5fb0ff' : ($tr['temp'] > 0.2 ? '#ff9b7a' : 'var(--wp-mut)')) . '">' . $arrow . ' ' . ($tr['temp'] > 0 ? '+' : '') . $this->Fmt($tr['temp'], 1) . ' °C/h</div>';
+        }
+        $mm = '';
+        if ($this->Feat('F_Trend') && $st['max'] !== null) {
+            $mm .= '<span>max <b>' . $this->Fmt($st['max'], 1) . '°</b> ' . $st['maxT'] . '</span><span>min <b>' . $this->Fmt($st['min'], 1) . '°</b> ' . $st['minT'] . '</span>';
+        } elseif (isset($v['days'][0])) {
+            $mm .= '<span>max <b>' . $this->Fmt($v['days'][0]['tmax'], 0) . '°</b></span><span>min <b>' . $this->Fmt($v['days'][0]['tmin'], 0) . '°</b></span>';
+        }
+        if ($this->Feat('F_Climate') && $v['clim'] !== null) {
+            $dv = $v['clim']['dev'];
+            $mm .= '<span>Mittel <b style="color:' . ($dv >= 0 ? '#ffb36b' : '#5fb0ff') . '">' . ($dv >= 0 ? '+' : '') . $this->Fmt($dv, 1) . ' K</b></span>';
+        }
+        $code = $c['code'] ?? 3;
+        $photo = $this->PhotoFor((int) $code, (bool) $c['isDay']);
+        $photoStyle = $photo !== '' ? ' style="background:linear-gradient(180deg,rgba(0,0,0,.15),rgba(0,0,0,.6)),url(' . $photo . ') center/cover;color:#fff;border:0;text-shadow:0 1px 3px rgba(0,0,0,.6)"' : '';
+        $html .= '<div class="grid"><div class="card' . ($photo !== '' ? ' photo' : '') . '"' . $photoStyle . '><div class="hd"><span class="lbl"' . ($photo !== '' ? ' style="color:#fff"' : '') . '>Aktuell</span><span class="src">' . htmlspecialchars(trim($srcNames[$c['used']['Temperature']] ?? '')) . '</span></div>'
+            . '<div style="display:flex;align-items:center;gap:14px">' . $this->Icon((int) $code, (bool) $c['isDay'], 84)
+            . '<div><div style="font-size:52px;font-weight:700;line-height:1">' . $this->Fmt($c['temp'], 1) . '°</div>'
+            . '<div class="mut" style="font-size:13px;margin-top:4px">' . htmlspecialchars($this->CodeText((int) $code)) . ($this->Feat('F_Dewpoint') ? ' · gefühlt ' . $this->Fmt($c['feels'], 1) . '°' : '') . '</div>' . $trendHtml . '</div></div>'
+            . '<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px">' . $mm . '</div></div>';
+
+        $ptxt = '';
+        if ($this->Feat('F_Trend') && $tr['press3'] !== null) {
+            $ptxt = ($tr['press3'] > 0 ? '+' : '') . $this->Fmt($tr['press3'], 1) . ' hPa/3 h';
+        }
+        $kv = [
+            ['Wind / Böen', $this->Fmt($c['wind'], 0) . ' / ' . $this->Fmt($c['gust'], 0) . ' km/h', ($c['dir'] !== null ? $this->DirText((float) $c['dir']) . ' · ' : '') . ($c['wind'] !== null ? $this->Beaufort((float) $c['wind']) . ' Bft' : '')],
+            ['Luftfeuchte', $this->Fmt($c['hum'], 0) . ' %', $c['inHum'] !== null ? 'innen ' . $this->Fmt($c['inHum'], 0) . ' %' : ''],
+            ['Luftdruck', $this->Fmt($c['press'], 0) . ' hPa', $ptxt],
+            ['Niederschlag', $this->Fmt($c['rainDay'], 1) . ' mm', 'Rate ' . $this->Fmt($c['rainRate'], 1) . ' mm/h'],
+            ['Globalstrahlung', $this->Fmt($c['rad'], 0) . ' W/m²', $c['cloud'] !== null ? 'Wolken ' . $c['cloud'] . ' %' : ''],
+        ];
+        if ($this->Feat('F_Dewpoint')) {
+            $kv[] = ['Taupunkt', $this->Fmt($c['dew'], 1) . '°', $c['absHum'] !== null ? $this->Fmt($c['absHum'], 1) . ' g/m³' : ''];
+        }
+        if ($this->Feat('F_UV')) {
+            $kv[] = ['UV-Index', $this->Fmt($c['uv'], 1), 'heute max ' . $this->Fmt($v['days'][0]['uv'] ?? null, 1)];
+        }
+        $kv[] = ['Sichtweite', $c['vis'] !== null ? $this->Fmt($c['vis'] / 1000, 1) . ' km' : '–', ''];
+        $html .= '<div class="card" style="grid-column:span 2"><div class="kv">';
+        foreach ($kv as $k) {
+            $html .= '<div><span class="lbl">' . $k[0] . '</span><b>' . $k[1] . '</b><span class="mut" style="font-size:11px">' . htmlspecialchars($k[2]) . '</span></div>';
+        }
+        $html .= '</div>' . ($this->Feat('F_Trend') && $tr['text'] !== '' ? '<div class="mut" style="font-size:12px">' . htmlspecialchars($tr['text']) . '</div>' : '') . '</div></div>';
+
+        // Vorhersage
+        $n = $this->ReadAttributeInteger('DisplayDays') ?: $this->ReadPropertyInteger('ForecastDays');
+        $n = min($n, count($v['days']));
+        $btn = '';
+        foreach ([3, 5, 7, 10, 14] as $o) {
+            if ($o <= count($v['days'])) {
+                $btn .= '<button class="' . ($o == $n ? 'on' : '') . '" onclick="wproDays(' . $o . ')">' . $o . '</button>';
+            }
+        }
+        $html .= '<div class="card"><div class="hd"><span class="lbl">Vorhersage · ' . $n . ' Tage · ' . htmlspecialchars($this->ProviderName($v['provider'])) . '</span><div style="display:flex;gap:4px">' . $btn . '</div></div><div class="fc">';
+        foreach (array_slice($v['days'], 0, $n) as $i => $d) {
+            $ts = strtotime($d['date']);
+            $html .= '<div class="day"><b style="font-size:13px">' . ($i == 0 ? 'Heute' : $this->WeekdayDe($ts)) . '</b><span class="mut" style="font-size:11px">' . date('d.m.', $ts) . '</span>'
+                . $this->Icon((int) $d['code'], true, 44)
+                . '<b style="font-size:14px">' . $this->Fmt($d['tmax'], 0) . '° <span class="mut" style="font-weight:500">' . $this->Fmt($d['tmin'], 0) . '°</span></b>'
+                . '<span style="font-size:11px;color:#5fb0ff">' . ($d['prob'] !== null ? (int) $d['prob'] . ' % · ' : '') . $this->Fmt($d['rain'], 1) . ' mm</span>'
+                . '<span class="mut" style="font-size:11px">' . $this->Fmt($d['gust'], 0) . ' km/h</span></div>';
+        }
+        $html .= '</div></div><div class="grid">';
+
+        // Radar
+        if ($this->Feat('F_Radar') || $this->Feat('F_Nowcast')) {
+            $html .= '<div class="card"><div class="hd"><span class="lbl">Regenradar</span><span class="src">DWD RADOLAN' . (isset($v['radar']['ts']) ? ' · ' . date('H:i', $v['radar']['ts']) : '') . '</span></div>';
+            if ($this->Feat('F_Radar') && $v['radar']) {
+                $html .= $this->RadarSvg($v['radar']);
+                $html .= $this->RadarTimeline($v['radar']['series'] ?? []);
+            }
+            $html .= '<div style="font-size:13px;font-weight:600">' . htmlspecialchars($v['nowcast']['text']) . '</div></div>';
+        }
+        // Pollen
+        if ($this->Feat('F_Pollen')) {
+            $html .= '<div class="card"><div class="hd"><span class="lbl">Pollenflug</span><span class="src">' . htmlspecialchars($v['pollen']['source'] ?: '–') . '</span></div>';
+            $pc = ['#3fb950', '#8bc34a', '#cddc39', '#ffeb3b', '#ffc107', '#fb8c00', '#e53935'];
+            foreach ($v['pollen']['items'] as $p) {
+                $html .= '<div style="display:grid;grid-template-columns:80px 1fr 110px;gap:8px;align-items:center;font-size:13px"><span>' . $p['name'] . '</span>'
+                    . '<div class="bar"><i style="width:' . round($p['v'] / 6 * 100) . '%;background:' . $pc[$p['v']] . '"></i></div><span class="mut" style="font-size:11px">' . htmlspecialchars($p['text']) . '</span></div>';
+            }
+            if (count($v['pollen']['items']) == 0) {
+                $html .= '<span class="mut" style="font-size:12px">Keine Pollendaten (außerhalb der Saison oder Quelle nicht erreichbar)</span>';
+            }
+            $html .= '</div>';
+        }
+        // Sonne & Mond
+        if ($this->Feat('F_SunMoon')) {
+            $s = $v['sun'];
+            $html .= '<div class="card"><div class="hd"><span class="lbl">Sonne &amp; Mond</span><span class="src">berechnet</span></div><div class="kv">'
+                . '<div><span class="lbl">Aufgang</span><b>' . ($s['rise'] ? date('H:i', $s['rise']) : '–') . '</b></div>'
+                . '<div><span class="lbl">Untergang</span><b>' . ($s['set'] ? date('H:i', $s['set']) : '–') . '</b></div>'
+                . '<div><span class="lbl">Tageslänge</span><b>' . ($s['len'] ? sprintf('%d h %02d', intdiv($s['len'], 3600), intdiv($s['len'] % 3600, 60)) : '–') . '</b></div>'
+                . '<div><span class="lbl">Dämmerung</span><b>' . ($s['dusk'] ? date('H:i', $s['dusk']) : '–') . '</b></div></div>'
+                . '<div style="display:flex;gap:10px;align-items:center;border-top:1px solid var(--wp-line);padding-top:8px">' . $this->MoonSvg($s['age'])
+                . '<div style="font-size:13px"><b>' . $s['phase'] . '</b> · ' . $s['illum'] . ' %<br><span class="mut">Vollmond ' . date('d.m.', $s['nextFull']) . ' · Neumond ' . date('d.m.', $s['nextNew']) . '</span></div></div>'
+                . '<div class="mut" style="font-size:11px">Sonne: Azimut ' . $this->Fmt($s['az'], 0) . '° · Höhe ' . $this->Fmt($s['el'], 0) . '°</div></div>';
+        }
+        // Luft & UV
+        if ($this->Feat('F_AirQuality') || $this->Feat('F_Dust')) {
+            $a = $v['air'];
+            $html .= '<div class="card"><div class="hd"><span class="lbl">Luftqualität</span><span class="src">Open-Meteo CAMS</span></div>';
+            if ($this->Feat('F_AirQuality')) {
+                $html .= '<div style="display:flex;align-items:baseline;gap:8px"><span style="font-size:30px;font-weight:700">' . $this->Fmt($a['aqi'], 0) . '</span><b style="font-size:13px">EAQI · ' . $a['aqiText'] . '</b></div>'
+                    . '<div class="kv" style="grid-template-columns:repeat(4,minmax(0,1fr))"><div><span class="lbl">PM2.5</span><b>' . $this->Fmt($a['pm25'], 0) . '</b></div><div><span class="lbl">PM10</span><b>' . $this->Fmt($a['pm10'], 0) . '</b></div>'
+                    . '<div><span class="lbl">NO₂</span><b>' . $this->Fmt($a['no2'], 0) . '</b></div><div><span class="lbl">O₃</span><b>' . $this->Fmt($a['o3'], 0) . '</b></div></div>';
+            }
+            if ($this->Feat('F_Dust')) {
+                $html .= '<div class="row"><span>Saharastaub (24 h)</span><b>' . ['nicht erwartet', 'gering', 'mäßig', 'stark'][$a['dust']] . ' · ' . $this->Fmt($a['dustMax'], 0) . ' µg/m³</b></div>';
+            }
+            $html .= '</div>';
+        }
+        // Gesundheit
+        $w = $v['wx'];
+        if ($this->Feat('F_Bio') || $this->Feat('F_Migraine') || $this->Feat('F_HeatCold')) {
+            $html .= '<div class="card"><div class="hd"><span class="lbl">Gesundheit &amp; Biowetter</span><span class="src">berechnet</span></div>';
+            if ($this->Feat('F_Bio')) {
+                $html .= $this->RiskRow('Wetterfühligkeit', $w['bio']);
+            }
+            if ($this->Feat('F_Migraine')) {
+                $html .= $this->RiskRow('Kopfschmerz / Migräne', $w['migraine']);
+            }
+            if ($this->Feat('F_HeatCold')) {
+                $html .= $this->RiskRow('Hitzebelastung (gefühlt ' . $this->Fmt($w['appMax'], 0) . '°)', $w['heat'])
+                    . $this->RiskRow('Kältebelastung (gefühlt ' . $this->Fmt($w['appMin'], 0) . '°)', $w['cold'])
+                    . $this->RiskRow('Schwüle', $w['sultry']);
+            }
+            $html .= '</div>';
+        }
+        // Frost / Gewitter
+        if ($this->Feat('F_Frost') || $this->Feat('F_Thunder') || $this->Feat('F_Lightning')) {
+            $html .= '<div class="card"><div class="hd"><span class="lbl">Frost · Glätte · Gewitter</span><span class="src">Modell + Station</span></div>';
+            if ($this->Feat('F_Frost')) {
+                $html .= $this->RiskRow('Bodenfrost (18 h)', $w['groundFrost'])
+                    . $this->RiskRow('Glättegefahr' . ($w['iceAt'] ? ' ab ' . substr($w['iceAt'], 11, 5) : ''), $w['iceRisk'])
+                    . '<div class="row"><span>Schneefallgrenze</span><b>' . ($w['snowLine'] !== null ? $w['snowLine'] . ' m' : '–') . '</b></div>';
+            }
+            if ($this->Feat('F_Thunder')) {
+                $html .= $this->RiskRow('Gewitterrisiko (CAPE ' . round($w['cape']) . ')', $w['thunder']);
+            }
+            if ($this->Feat('F_Lightning')) {
+                $html .= '<div class="row"><span>Blitze (eigene Station)</span><b>' . ($c['lCount'] !== null ? (int) $c['lCount'] . ' · ' . $this->Fmt($c['lDist'], 0) . ' km' : '–') . '</b></div>';
+            }
+            $html .= '</div>';
+        }
+        // Garten & Haus
+        if ($this->Feat('F_Garden') || $this->Feat('F_Snow') || $this->Feat('F_LateFrost')) {
+            $html .= '<div class="card"><div class="hd"><span class="lbl">Garten &amp; Haus</span><span class="src">Modell</span></div>';
+            if ($this->Feat('F_Garden')) {
+                $html .= '<div class="row"><span>Bodenfeuchte (0–1 cm)</span><b>' . $this->Fmt($w['soilMoist'], 0) . ' %</b></div>'
+                    . '<div class="row"><span>Bodentemperatur</span><b>' . $this->Fmt($w['soilTemp'], 1) . '°</b></div>'
+                    . '<div class="row"><span>Verdunstung ET₀ heute</span><b>' . $this->Fmt($w['et0'], 1) . ' mm</b></div>';
+            }
+            if ($this->Feat('F_Snow')) {
+                $html .= '<div class="row"><span>Schneehöhe / max. 3 Tage</span><b>' . $this->Fmt($w['snowNow'], 0) . ' / ' . $this->Fmt($w['snowMax'], 0) . ' cm</b></div>'
+                    . '<div class="row"><span>Schneelast Dach (geschätzt)</span><b>' . $this->Fmt($w['snowLoad'], 0) . ' kg/m²</b></div>';
+            }
+            if ($this->Feat('F_LateFrost')) {
+                $html .= '<div class="row"><span>Spätfrostwarnung</span><b style="color:' . ($w['lateFrost'] ? '#ff8a5c' : 'var(--wp-mut)') . '">'
+                    . ($w['lateFrost'] ? 'Frost in den nächsten 3 Tagen' : ($w['lateFrostSeason'] ? 'kein Frost erwartet' : 'saisonal aus (März–Mai)')) . '</b></div>';
+            }
+            $html .= '</div>';
+        }
+        // Heizung
+        if ($this->Feat('F_Heating')) {
+            $h = $v['heat'];
+            $html .= '<div class="card"><div class="hd"><span class="lbl">Heizung (Gas)</span><span class="src">Gradtagzahl ' . $this->Fmt($this->ReadPropertyFloat('HeatingIndoor'), 0) . '/' . $this->Fmt($this->ReadPropertyFloat('HeatingLimit'), 0) . '</span></div>'
+                . '<div style="display:flex;align-items:baseline;gap:8px"><span style="font-size:30px;font-weight:700">' . $this->Fmt($h['hddToday'], 1) . '</span><span class="mut" style="font-size:12px">Kd heute · Monat ' . $this->Fmt($h['hddMonth'], 0) . ' · Jahr ' . $this->Fmt($h['hddYear'], 0) . '</span></div>'
+                . '<div class="row"><span>Heizempfehlung</span><b style="color:' . ($h['k'] > 0 ? '#ffb36b' : ($h['k'] < 0 ? '#5fb0ff' : 'inherit')) . '">' . htmlspecialchars($h['text']) . '</b></div>'
+                . '<div class="row"><span>Tagesmittel morgen / 3 Tage</span><b>' . $this->Fmt($h['tomorrow'], 1) . '° / ' . $this->Fmt($h['next3'], 1) . '°</b></div></div>';
+        }
+        // Hausautomation
+        if (count($v['auto'])) {
+            $labels = ['Storm' => 'Sturmschutz Markise / Raffstore', 'Irrigation' => 'Bewässerung', 'Frost' => 'Frostschutz', 'Ice' => 'Glatteis Auffahrt',
+                'RainWarn' => 'Regen-/Fensterwarnung', 'Ventilate' => 'Lüftung (Taupunkt innen/außen)'];
+            $html .= '<div class="card"><div class="hd"><span class="lbl">Hausautomation</span><span class="src">Auslöser</span></div>';
+            foreach ($v['auto'] as $k => $x) {
+                $name = $labels[$k] ?? ('Beschattung ' . ($x[2] ?? ''));
+                $col = $x[0] ? '#ff8a5c' : 'var(--wp-mut)';
+                if ($x[0] && in_array($k, ['Irrigation', 'Ventilate']) || ($x[0] && strpos($k, 'Shade') === 0)) {
+                    $col = '#3fb950';
+                }
+                $html .= '<div style="display:flex;align-items:center;gap:8px;font-size:13px"><span style="width:9px;height:9px;border-radius:50%;background:' . $col . ';flex:none"></span><span style="flex:1">'
+                    . htmlspecialchars($name) . '</span><b style="font-size:12px;color:' . $col . '">' . htmlspecialchars($x[1]) . '</b></div>';
+            }
+            $html .= '</div>';
+        }
+        $html .= '</div>';
+        // Statistik
+        if ($this->Feat('F_Statistics')) {
+            $mx = max(1, max($st['months']));
+            $bars = '';
+            foreach ($st['months'] as $k => $val) {
+                $bars .= '<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;height:100%"><span class="mut" style="font-size:9px">' . round($val) . '</span>'
+                    . '<div style="width:100%;height:' . max(2, round($val / $mx * 80)) . 'px;background:' . ($k == date('Y-m') ? '#2f7fd8' : '#3b5a7a') . ';border-radius:3px 3px 0 0"></div>'
+                    . '<span class="mut" style="font-size:9px">' . ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'][(int) substr($k, 5, 2) - 1] . '</span></div>';
+            }
+            $r = $st['rec'];
+            $rec = function ($lbl, $x, $unit, $d = 1) {
+                return '<div><span class="lbl">' . $lbl . '</span><b style="font-size:15px">' . ($x ? $this->Fmt($x[0], $d) . $unit . ' · ' . $x[1] : '–') . '</b></div>';
+            };
+            $html .= '<div class="card"><div class="hd"><span class="lbl">Statistik · Niederschlag &amp; Rekorde ' . date('Y') . '</span><span class="src">eigene Aufzeichnung</span></div>'
+                . '<div class="grid"><div style="display:flex;gap:4px;align-items:flex-end;height:110px">' . $bars . '</div><div class="kv">'
+                . '<div><span class="lbl">Heute</span><b>' . $this->Fmt($st['rainDay'], 1) . ' mm</b></div><div><span class="lbl">Woche</span><b>' . $this->Fmt($st['rainWeek'], 1) . ' mm</b></div>'
+                . '<div><span class="lbl">Monat</span><b>' . $this->Fmt($st['rainMonth'], 1) . ' mm</b></div><div><span class="lbl">Jahr</span><b>' . $this->Fmt($st['rainYear'], 0) . ' mm</b></div>'
+                . $rec('Max. Temp.', $r['tmax'] ?? null, '°') . $rec('Min. Temp.', $r['tmin'] ?? null, '°') . $rec('Stärkste Böe', $r['gust'] ?? null, ' km/h', 0) . $rec('Max. Regen/Tag', $r['rain'] ?? null, ' mm')
+                . '</div></div></div>';
+        }
+        $html .= '</div>';
+
+        if (!$dark) {
+            // Textfarben für hellen Hintergrund abdunkeln (Kontrast)
+            $map = ['#ffb36b' => '#b45309', '#5fb0ff' => '#1f6fd1', '#ff8a5c' => '#c2410c', '#ff9b7a' => '#c2410c', '#6fdc8c' => '#15803d',
+                '#3fb950' => '#15803d', '#8bc34a' => '#4d7c0f', '#ffc107' => '#a16207', '#fb8c00' => '#c2410c', '#e53935' => '#b91c1c'];
+            $html = preg_replace_callback('/(?<![-\w])color:(#[0-9a-f]{6})/i', function ($m) use ($map) {
+                return 'color:' . ($map[strtolower($m[1])] ?? $m[1]);
+            }, $html);
+        }
+        $this->SetBuffer('HTML', $html);
+        $this->SetIf('Tile', $html);
+        if (method_exists($this, 'UpdateVisualizationValue')) {
+            @$this->UpdateVisualizationValue(json_encode(['html' => $html]));
+        }
+    }
+
+    private function RadarTimeline(array $series): string
+    {
+        if (count($series) == 0) {
+            return '';
+        }
+        $now = time();
+        $mx = 2.0;
+        foreach ($series as $p) {
+            $mx = max($mx, $p[1]);
+        }
+        $b = '';
+        foreach ($series as $p) {
+            $hgt = $p[1] > 0 ? max(2, round($p[1] / $mx * 26)) : 1;
+            $b .= '<div title="' . date('H:i', $p[0]) . ' · ' . $this->Fmt($p[1], 1) . ' mm/h" style="flex:1;height:' . $hgt . 'px;background:' . ($p[0] <= $now ? '#3b5a7a' : '#5fb0ff') . ';border-radius:2px 2px 0 0"></div>';
+        }
+        return '<div style="display:flex;gap:1px;align-items:flex-end;height:28px">' . $b . '</div><div class="row mut" style="font-size:10px"><span>' . date('H:i', $series[0][0]) . '</span><span>jetzt</span><span>' . date('H:i', end($series)[0]) . '</span></div>';
+    }
+
+    private function RiskRow(string $label, int $level): string
+    {
+        $col = ['#3fb950', '#8bc34a', '#ffc107', '#fb8c00', '#e53935'][max(0, min(4, $level))];
+        return '<div class="row"><span>' . htmlspecialchars($label) . '</span><b style="color:' . $col . '">' . self::RISK_TEXT[max(0, min(4, $level))] . '</b></div>';
+    }
+
+    private function ProviderName(string $p): string
+    {
+        return ['openmeteo' => 'Open-Meteo', 'brightsky' => 'DWD MOSMIX', 'owm' => 'OpenWeatherMap', 'meteoblue' => 'meteoblue', 'tomorrow' => 'Tomorrow.io',
+            'pirate' => 'Pirate Weather', 'visualcrossing' => 'Visual Crossing'][$p] ?? $p;
+    }
+
+    private function WeekdayDe(int $ts): string
+    {
+        return ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][(int) date('w', $ts)];
+    }
+
+    private function DateDe(int $ts): string
+    {
+        $days = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
+        $months = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+        return $days[(int) date('w', $ts)] . ', ' . date('j', $ts) . '. ' . $months[(int) date('n', $ts) - 1];
+    }
+}
