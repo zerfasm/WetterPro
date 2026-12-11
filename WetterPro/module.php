@@ -3546,7 +3546,7 @@ class WetterPro extends IPSModule
 
     private function HourScale(): float
     {
-        return ['normal' => 1.0, 'large' => 1.35, 'xlarge' => 1.7][$this->ReadPropertyString('HourSize')] ?? 1.35;
+        return ['normal' => 1.0, 'large' => 1.2, 'xlarge' => 1.45][$this->ReadPropertyString('HourSize')] ?? 1.35;
     }
 
     private function SelectedHourDay(array $hours): string
@@ -3592,26 +3592,32 @@ class WetterPro extends IPSModule
                 . '<span style="font-size:' . $px(11) . ';color:#5fb0ff">' . $rain . '</span>'
                 . '<span class="mut" style="font-size:' . $px(11) . '">' . $this->Fmt($h['w'], 0) . '/' . $this->Fmt($h['g'], 0) . '</span></div>';
         }
-        return '<style>.wp .hs{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}.wp .hc{flex:0 0 ' . $px(66) . ';background:var(--wp-card2);border-radius:' . $px(10) . ';padding:' . $px(9) . ' 4px;display:flex;flex-direction:column;align-items:center;gap:' . $px(4) . ';text-align:center}'
-            . '.wp .hc.nt{background:linear-gradient(180deg,rgba(47,127,216,.10),transparent),var(--wp-card2)}.wp .wh{display:block;width:' . $px(46) . ';height:' . $px(46) . ';background:center/contain no-repeat}' . $css . '</style>'
+        return '<style>.wp .hs{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}.wp .hc{flex:1 0 ' . $px(64) . ';background:var(--wp-card2);border-radius:' . $px(10) . ';padding:' . $px(9) . ' 4px;display:flex;flex-direction:column;align-items:center;gap:' . $px(4) . ';text-align:center}'
+            . '.wp .hc.nt{background:linear-gradient(180deg,rgba(47,127,216,.10),transparent),var(--wp-card2)}.wp .wh{display:block;width:clamp(' . $px(46) . ',60%,' . $px(84) . ');aspect-ratio:1/1;background:center/contain no-repeat}' . $css . '</style>'
             . '<div class="card"><div class="hd"><span class="lbl" style="font-size:' . $px(11) . '">Stunden · ' . $title . '</span><span class="mut" style="font-size:' . $px(11) . '">Tag oben antippen zum Wechseln · Wind/Böen km/h</span></div>'
             . '<div class="hs">' . $cells . '</div></div>';
     }
 
-    /** 48-h-Meteogramm: Temperatur (Linie), Niederschlag (Balken), Wind und Böen (Linien) */
+    /**
+     * Meteogramm: Temperatur (Linie), Niederschlag (Balken), Wind und Böen (Linien).
+     * Die Grafik dehnt sich auf die Kachelbreite, die Beschriftung ist HTML mit fester Schriftgröße,
+     * damit sie auf breiten Kacheln nicht mitwächst.
+     */
     private function HourlyChart(array $pts): string
     {
         $k = $this->HourScale();
         $n = count($pts);
-        $W = 960;
-        $L = (int) round(34 * $k);
-        $R = 12;
-        $x = function ($i) use ($n, $W, $L, $R) {
-            return round($L + $i * ($W - $L - $R) / ($n - 1), 1);
+        $W = 1000;
+        $H = 230;
+        $P = 8;
+        $x = function ($i) use ($n, $W, $P) {
+            return round($P + $i * ($W - 2 * $P) / ($n - 1), 2);
         };
-        $bw = ($W - $L - $R) / ($n - 1);
-        $ts = array_column($pts, 't');
-        $tv = array_filter($ts, function ($a) {
+        $pct = function ($v, $max) {
+            return round($v / $max * 100, 3) . '%';
+        };
+        $bw = ($W - 2 * $P) / ($n - 1);
+        $tv = array_filter(array_column($pts, 't'), function ($a) {
             return $a !== null;
         });
         $tmin = floor(min($tv)) - 1;
@@ -3620,17 +3626,24 @@ class WetterPro extends IPSModule
             $tmax += 3;
             $tmin -= 3;
         }
-        // Bereiche: Temperatur 28–128, Regen 140–188, Wind 200–250, Achse 266
+        // Bereiche (SVG-Einheiten): Temperatur 14–100, Regen 112–160, Wind 172–222
         $yT = function ($t) use ($tmin, $tmax) {
-            return round(128 - ($t - $tmin) / ($tmax - $tmin) * 100, 1);
+            return round(100 - ($t - $tmin) / ($tmax - $tmin) * 86, 2);
         };
         $rmax = max(2.0, max(array_column($pts, 'r')));
         $wv = array_merge(array_filter(array_column($pts, 'g'), 'is_numeric'), array_filter(array_column($pts, 'w'), 'is_numeric'), [30]);
         $wmax = ceil(max($wv) / 10) * 10;
         $yW = function ($w) use ($wmax) {
-            return round(250 - $w / $wmax * 50, 1);
+            return round(222 - $w / $wmax * 50, 2);
         };
         $svg = '';
+        $lab = '';   // Beschriftung in der Grafik
+        $axis = '';  // linke Achse
+        $top = '';   // Tageszeile
+        $bot = '';   // Stundenzeile
+        $span = function ($xx, $y, $cls, $txt, $tr = '-50%,-50%') use ($pct, $W, $H) {
+            return '<span class="' . $cls . '" style="left:' . $pct($xx, $W) . ';top:' . $pct($y, $H) . ';transform:translate(' . $tr . ')">' . $txt . '</span>';
+        };
         // Nacht
         $start = null;
         foreach ($pts as $i => $p) {
@@ -3639,46 +3652,57 @@ class WetterPro extends IPSModule
             }
             if ((!$p['night'] || $i == $n - 1) && $start !== null) {
                 $end = $p['night'] ? $i : $i - 1;
-                $x0 = max($L, $x($start) - $bw / 2);
-                $x1 = min($W - $R, $x($end) + $bw / 2);
-                $svg .= '<rect x="' . $x0 . '" y="22" width="' . round($x1 - $x0, 1) . '" height="232" class="nt"/>';
+                $x0 = max(0, $x($start) - $bw / 2);
+                $x1 = min($W, $x($end) + $bw / 2);
+                $svg .= '<rect x="' . $x0 . '" y="0" width="' . round($x1 - $x0, 2) . '" height="' . $H . '" class="nt"/>';
                 $start = null;
             }
         }
-        // Raster und Achsen
+        // Raster und Achse
         $step = $tmax - $tmin > 16 ? 5 : 2;
         for ($t = ceil($tmin / $step) * $step; $t <= $tmax; $t += $step) {
-            $svg .= '<line x1="' . $L . '" x2="' . ($W - $R) . '" y1="' . $yT($t) . '" y2="' . $yT($t) . '" class="gl"/><text x="' . ($L - 5) . '" y="' . ($yT($t) + 4) . '" text-anchor="end">' . $t . '°</text>';
+            $svg .= '<line x1="0" x2="' . $W . '" y1="' . $yT($t) . '" y2="' . $yT($t) . '" class="gl"/>';
+            $axis .= '<span style="top:' . $pct($yT($t), $H) . '">' . $t . '°</span>';
         }
         if ($tmin < 0 && $tmax > 0) {
-            $svg .= '<line x1="' . $L . '" x2="' . ($W - $R) . '" y1="' . $yT(0) . '" y2="' . $yT(0) . '" stroke="#5fb0ff" stroke-width="1" stroke-dasharray="4 3" opacity=".7"/>';
+            $svg .= '<line x1="0" x2="' . $W . '" y1="' . $yT(0) . '" y2="' . $yT(0) . '" stroke="#5fb0ff" stroke-width="1" stroke-dasharray="4 3" opacity=".7" vector-effect="non-scaling-stroke"/>';
         }
-        $svg .= '<text x="' . ($L - 5) . '" y="150" text-anchor="end">mm</text><text x="' . ($L - 5) . '" y="246" text-anchor="end">km/h</text>';
-        $svg .= '<line x1="' . $L . '" x2="' . ($W - $R) . '" y1="188" y2="188" class="gl"/><line x1="' . $L . '" x2="' . ($W - $R) . '" y1="250" y2="250" class="gl"/>';
+        $axis .= '<span style="top:' . $pct(136, $H) . '">mm</span><span style="top:' . $pct($yW($wmax), $H) . '">' . $wmax . '</span><span style="top:' . $pct(212, $H) . '">km/h</span>';
+        $svg .= '<line x1="0" x2="' . $W . '" y1="160" y2="160" class="gl"/><line x1="0" x2="' . $W . '" y1="222" y2="222" class="gl"/>';
+        $hStep = $n > 121 ? 12 : ($n > 73 ? 6 : 3);
         foreach ($pts as $i => $p) {
             $hr = (int) date('G', $p['ts']);
             if ($hr == 0 && $i > 0) {
-                $svg .= '<line x1="' . $x($i) . '" x2="' . $x($i) . '" y1="6" y2="254" class="dl"/>';
+                $svg .= '<line x1="' . $x($i) . '" x2="' . $x($i) . '" y1="0" y2="' . $H . '" class="dl"/>';
             }
             if ($hr == 0 || ($i == 0 && $hr < 18)) {
                 $lbl = $i == 0 ? 'Heute' : (date('Y-m-d', $p['ts']) == date('Y-m-d', strtotime('tomorrow')) ? 'Morgen' : $this->WeekdayDe($p['ts']) . ' ' . date('d.m.', $p['ts']));
-                $svg .= '<text x="' . ($x($i) + 4) . '" y="16" class="dn">' . $lbl . '</text>';
+                $top .= '<span style="left:' . $pct($x($i), $W) . '">' . $lbl . '</span>';
             }
-            if ($hr % ($n > 121 ? 12 : ($n > 73 ? 6 : 3)) == 0) {
-                $svg .= '<text x="' . $x($i) . '" y="' . round(258 + 11 * $k) . '" text-anchor="middle">' . sprintf('%02d', $hr) . '</text>';
+            if ($hr % $hStep == 0) {
+                $bot .= '<span class="' . ($hr % ($hStep * 2) != 0 ? 'odd' : '') . '" style="left:' . $pct($x($i), $W) . '">' . sprintf('%02d', $hr) . '</span>';
             }
         }
-        // Regenbalken + Wahrscheinlichkeit
+        // Regenbalken (Deckkraft = Wahrscheinlichkeit)
         foreach ($pts as $i => $p) {
             if ($p['r'] >= 0.05) {
-                $hgt = max(2, round($p['r'] / $rmax * 46, 1));
+                $hgt = max(1.5, round($p['r'] / $rmax * 46, 2));
                 $op = $p['p'] !== null ? max(.35, min(1, $p['p'] / 100)) : 1;
-                $svg .= '<rect x="' . round($x($i) - $bw * .4, 1) . '" y="' . (188 - $hgt) . '" width="' . round($bw * .8, 1) . '" height="' . $hgt . '" rx="1.5" fill="#3b8ee8" opacity="' . round($op, 2) . '"><title>'
+                $svg .= '<rect x="' . round($x($i) - $bw * .4, 2) . '" y="' . (160 - $hgt) . '" width="' . round($bw * .8, 2) . '" height="' . $hgt . '" fill="#3b8ee8" opacity="' . round($op, 2) . '"><title>'
                     . date('H:i', $p['ts']) . ' · ' . $this->Fmt($p['r'], 1) . ' mm' . ($p['p'] !== null ? ' · ' . (int) $p['p'] . ' %' : '') . '</title></rect>';
-                if ($p['r'] >= $rmax * .6) {
-                    $svg .= '<text x="' . $x($i) . '" y="' . (184 - $hgt) . '" text-anchor="middle" class="rv">' . $this->Fmt($p['r'], 1) . '</text>';
-                }
             }
+        }
+        // größter Regenwert je Tag beschriften
+        $rDay = [];
+        foreach ($pts as $i => $p) {
+            $dk = date('Y-m-d', $p['ts']);
+            if ($p['r'] >= 0.3 && (!isset($rDay[$dk]) || $p['r'] > $pts[$rDay[$dk]]['r'])) {
+                $rDay[$dk] = $i;
+            }
+        }
+        foreach ($rDay as $i) {
+            $hgt = max(1.5, $pts[$i]['r'] / $rmax * 46);
+            $lab .= $span($x($i), 160 - $hgt - 2, 'rv', $this->Fmt($pts[$i]['r'], 1), '-50%,-100%');
         }
         // Wind und Böen
         $wl = $gl = '';
@@ -3690,8 +3714,7 @@ class WetterPro extends IPSModule
                 $gl .= ($gl === '' ? 'M' : 'L') . $x($i) . ' ' . $yW((float) $p['g']);
             }
         }
-        $svg .= '<text x="' . ($L - 5) . '" y="' . ($yW($wmax) + 4) . '" text-anchor="end">' . $wmax . '</text>';
-        $svg .= '<path d="' . $gl . '" fill="none" stroke="#9fb0c2" stroke-width="1.5" stroke-dasharray="4 3"/><path d="' . $wl . '" fill="none" stroke="#2bb3a3" stroke-width="2"/>';
+        $svg .= '<path d="' . $gl . '" fill="none" stroke="#9fb0c2" stroke-width="1.5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/><path d="' . $wl . '" fill="none" stroke="#2bb3a3" stroke-width="2" vector-effect="non-scaling-stroke"/>';
         // Temperatur mit Fläche
         $line = '';
         $first = $last = null;
@@ -3704,61 +3727,54 @@ class WetterPro extends IPSModule
             $last = $i;
         }
         $svg .= '<defs><linearGradient id="wptg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff9b6b" stop-opacity=".35"/><stop offset="1" stop-color="#ff9b6b" stop-opacity="0"/></linearGradient></defs>'
-            . '<path d="' . $line . 'L' . $x($last) . ' 128L' . $x($first) . ' 128Z" fill="url(#wptg)"/><path d="' . $line . '" fill="none" stroke="#ff9b6b" stroke-width="2.5" stroke-linejoin="round"/>';
-        // Extremwerte und Werte alle 6 h beschriften
-        $iMax = $iMin = null;
+            . '<path d="' . $line . 'L' . $x($last) . ' 100L' . $x($first) . ' 100Z" fill="url(#wptg)"/><path d="' . $line . '" fill="none" stroke="#ff9b6b" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>';
+        // Tageshöchst- und Tiefstwerte beschriften
+        $ext = [];
         foreach ($pts as $i => $p) {
             if ($p['t'] === null) {
                 continue;
             }
-            if ($iMax === null || $p['t'] > $pts[$iMax]['t']) {
-                $iMax = $i;
+            $dk = date('Y-m-d', $p['ts']);
+            if (!isset($ext[$dk][0]) || $p['t'] > $pts[$ext[$dk][0]]['t']) {
+                $ext[$dk][0] = $i;
             }
-            if ($iMin === null || $p['t'] < $pts[$iMin]['t']) {
-                $iMin = $i;
+            if (!isset($ext[$dk][1]) || $p['t'] < $pts[$ext[$dk][1]]['t']) {
+                $ext[$dk][1] = $i;
             }
         }
-        $marks = [];
-        if ($n > 73) {
-            $dayExt = [];
-            foreach ($pts as $i => $p) {
-                if ($p['t'] === null) {
+        foreach ($ext as $dk => $e) {
+            foreach ([0, 1] as $j) {
+                $i = $e[$j];
+                // Randwerte eines angeschnittenen Tages nur, wenn sie echte Extremwerte sind
+                if (($i <= 1 || $i >= $n - 2) && count(array_filter($pts, function ($p) use ($dk) {
+                    return date('Y-m-d', $p['ts']) == $dk;
+                })) < 12) {
                     continue;
                 }
-                $dk = date('Y-m-d', $p['ts']);
-                if (!isset($dayExt[$dk][0]) || $p['t'] > $pts[$dayExt[$dk][0]]['t']) {
-                    $dayExt[$dk][0] = $i;
-                }
-                if (!isset($dayExt[$dk][1]) || $p['t'] < $pts[$dayExt[$dk][1]]['t']) {
-                    $dayExt[$dk][1] = $i;
-                }
-            }
-            foreach ($dayExt as $de) {
-                $marks[$de[0]] = true;
-                $marks[$de[1]] = 'min';
-            }
-        }
-        foreach ($pts as $i => $p) {
-            if ($p['t'] === null) {
-                continue;
-            }
-            $hr = (int) date('G', $p['ts']);
-            $ext = $i === $iMax || $i === $iMin;
-            $show = $n > 73 ? (isset($marks[$i]) && $i > 1 && $i < $n - 2) : ($hr % 6 == 0 && abs($i - $iMax) > 2 && abs($i - $iMin) > 2);
-            if ($ext || $show) {
-                $y = $yT((float) $p['t']);
-                $svg .= '<circle cx="' . $x($i) . '" cy="' . $y . '" r="' . ($ext ? 3.5 : 2.5) . '" fill="#ff9b6b"/>'
-                    . '<text x="' . $x($i) . '" y="' . (($i === $iMin || ($marks[$i] ?? null) === 'min') ? $y + 15 : $y - 7) . '" text-anchor="middle" class="' . ($ext ? 'tv' : 'tv2') . '">' . $this->Fmt($p['t'], $ext ? 1 : 0) . '°</text>';
+                $y = $yT((float) $pts[$i]['t']);
+                $lab .= $span($x($i), $y, 'dot', '') . $span($x($i), $j == 0 ? $y - 5 : $y + 5, 'tv', $this->Fmt($pts[$i]['t'], 0) . '°', $j == 0 ? '-50%,-100%' : '-50%,0');
             }
         }
         $sumR = array_sum(array_column($pts, 'r'));
         $legend = '<span style="display:flex;gap:10px;flex-wrap:wrap;font-size:11px" class="mut"><span><i style="display:inline-block;width:12px;height:3px;background:#ff9b6b;vertical-align:middle;border-radius:2px"></i> Temperatur</span>'
             . '<span><i style="display:inline-block;width:8px;height:10px;background:#3b8ee8;vertical-align:middle;border-radius:2px"></i> Regen (' . $this->Fmt($sumR, 1) . ' mm)</span>'
             . '<span><i style="display:inline-block;width:12px;height:3px;background:#2bb3a3;vertical-align:middle"></i> Wind</span><span><i style="display:inline-block;width:12px;border-top:2px dashed #9fb0c2;vertical-align:middle"></i> Böen</span></span>';
+        $fs = function ($v) use ($k) {
+            return round($v * $k) . 'px';
+        };
+        $css = '<style>.wp .cxw{display:grid;grid-template-columns:' . $fs(36) . ' 1fr;row-gap:4px}.wp .cxw .ax,.wp .cxw .pl,.wp .cxw .tr,.wp .cxw .br{position:relative}'
+            . '.wp .cxw .pl{height:' . $fs(220) . '}.wp .cxw svg{position:absolute;inset:0;width:100%;height:100%;display:block}'
+            . '.wp .cxw .ax span{position:absolute;right:6px;transform:translateY(-50%);font-size:' . $fs(11) . ';color:var(--wp-mut);white-space:nowrap}'
+            . '.wp .cxw .tr{height:' . $fs(18) . '}.wp .cxw .tr span{position:absolute;top:0;padding-left:5px;font-size:' . $fs(12) . ';font-weight:600;white-space:nowrap}'
+            . '.wp .cxw .br{height:' . $fs(14) . '}.wp .cxw .br span{position:absolute;top:0;transform:translateX(-50%);font-size:' . $fs(11) . ';color:var(--wp-mut)}'
+            . '.wp .cxw .pl>span{position:absolute;white-space:nowrap;line-height:1}.wp .cxw .tv{font-size:' . $fs(12) . ';font-weight:700}.wp .cxw .rv{font-size:' . $fs(10) . ';color:#5fb0ff}'
+            . '.wp .cxw .dot{width:6px;height:6px;border-radius:50%;background:#ff9b6b}'
+            . '.wp .cxw .gl{stroke:var(--wp-line);stroke-width:1;vector-effect:non-scaling-stroke}.wp .cxw .dl{stroke:var(--wp-mut);stroke-width:1;opacity:.45;vector-effect:non-scaling-stroke}.wp .cxw .nt{fill:var(--wp-text);opacity:.045}'
+            . '@media (max-width:700px){.wp .cxw .br .odd{display:none}.wp .cxw .rv{display:none}}</style>';
         return '<div class="card"><div class="hd"><span class="lbl">Stundenprognose · ' . (($n - 1) % 24 == 0 && $n > 49 ? (($n - 1) / 24) . ' Tage' : ($n - 1) . ' h') . '</span>' . $legend . '<span class="src">Open-Meteo</span></div>'
-            . '<style>.wp .cx text{fill:var(--wp-mut);font-size:' . round(11 * $k) . 'px;font-family:inherit}.wp .cx .gl{stroke:var(--wp-line);stroke-width:1}.wp .cx .dl{stroke:var(--wp-mut);stroke-width:1;opacity:.45}'
-            . '.wp .cx .nt{fill:var(--wp-text);opacity:.045}.wp .cx .dn{fill:var(--wp-text);font-weight:600;font-size:' . round(12 * $k) . 'px}.wp .cx .tv{fill:var(--wp-text);font-weight:700;font-size:' . round(13 * $k) . 'px}.wp .cx .tv2{fill:var(--wp-text);font-size:' . round(11 * $k) . 'px}.wp .cx .rv{fill:#5fb0ff;font-size:' . round(10 * $k) . 'px}</style>'
-            . '<svg class="cx" viewBox="0 0 ' . $W . ' ' . round(264 + 11 * $k) . '" style="width:100%;height:auto;display:block" role="img" aria-label="Stundenprognose">' . $svg . '</svg></div>';
+            . $css . '<div class="cxw" role="img" aria-label="Stundenprognose"><div></div><div class="tr">' . $top . '</div>'
+            . '<div class="ax">' . $axis . '</div><div class="pl"><svg viewBox="0 0 ' . $W . ' ' . $H . '" preserveAspectRatio="none">' . $svg . '</svg>' . $lab . '</div>'
+            . '<div></div><div class="br">' . $bot . '</div></div></div>';
     }
 
     /** Radarschleife der letzten 2 Stunden (plus Kurzfrist-Prognose), läuft per CSS ohne Skript */
