@@ -130,6 +130,7 @@ class WetterPro extends IPSModule
         $this->RegisterPropertyString('TileLayout', 'full');
         $this->RegisterPropertyInteger('AccuracyDays', 30);
         $this->RegisterPropertyInteger('HourStep', 1);
+        $this->RegisterPropertyString('HourSize', 'large');
 
         $this->RegisterAttributeString('Climate', '');
         $this->RegisterAttributeInteger('ClimateTry', 0);
@@ -3543,6 +3544,11 @@ class WetterPro extends IPSModule
         return $out;
     }
 
+    private function HourScale(): float
+    {
+        return ['normal' => 1.0, 'large' => 1.35, 'xlarge' => 1.7][$this->ReadPropertyString('HourSize')] ?? 1.35;
+    }
+
     private function SelectedHourDay(array $hours): string
     {
         if (count($hours) == 0) {
@@ -3556,6 +3562,10 @@ class WetterPro extends IPSModule
     private function HourlyTable(array $hrs, string $date): string
     {
         $stepH = max(1, min(3, $this->ReadPropertyInteger('HourStep')));
+        $k = $this->HourScale();
+        $px = function ($v) use ($k) {
+            return round($v * $k) . 'px';
+        };
         $ts0 = strtotime($date);
         $title = $date == date('Y-m-d') ? 'Heute' : ($date == date('Y-m-d', strtotime('tomorrow')) ? 'Morgen' : $this->WeekdayDe($ts0) . ' ' . date('d.m.', $ts0));
         $css = '';
@@ -3576,24 +3586,25 @@ class WetterPro extends IPSModule
             }
             $rain = $h['r'] >= 0.05 ? $this->Fmt($h['r'], 1) . ' mm' : '–';
             $cells .= '<div class="hc' . ($h['day'] ? '' : ' nt') . '" title="' . htmlspecialchars($this->CodeText($h['code'])) . ($h['f'] !== null ? ' · gefühlt ' . $this->Fmt($h['f'], 0) . '°' : '') . '">'
-                . '<span class="mut" style="font-size:11px;font-weight:600">' . ($i == 0 && $date == date('Y-m-d') ? 'Jetzt' : date('H', $h['ts']) . ' Uhr') . '</span>' . $img
-                . '<b style="font-size:15px">' . $this->Fmt($h['t'], 0) . '°</b>'
-                . '<span style="font-size:11px;color:#5fb0ff">' . ($h['p'] !== null ? (int) $h['p'] . ' %' : '') . '</span>'
-                . '<span style="font-size:10px;color:#5fb0ff">' . $rain . '</span>'
-                . '<span class="mut" style="font-size:10px">' . $this->Fmt($h['w'], 0) . '/' . $this->Fmt($h['g'], 0) . '</span></div>';
+                . '<span class="mut" style="font-size:' . $px(12) . ';font-weight:600">' . ($i == 0 && $date == date('Y-m-d') ? 'Jetzt' : date('H', $h['ts']) . ' Uhr') . '</span>' . $img
+                . '<b style="font-size:' . $px(16) . '">' . $this->Fmt($h['t'], 0) . '°</b>'
+                . '<span style="font-size:' . $px(12) . ';color:#5fb0ff;font-weight:600">' . ($h['p'] !== null ? (int) $h['p'] . ' %' : '') . '</span>'
+                . '<span style="font-size:' . $px(11) . ';color:#5fb0ff">' . $rain . '</span>'
+                . '<span class="mut" style="font-size:' . $px(11) . '">' . $this->Fmt($h['w'], 0) . '/' . $this->Fmt($h['g'], 0) . '</span></div>';
         }
-        return '<style>.wp .hs{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}.wp .hc{flex:0 0 64px;background:var(--wp-card2);border-radius:10px;padding:8px 4px;display:flex;flex-direction:column;align-items:center;gap:3px;text-align:center}'
-            . '.wp .hc.nt{background:linear-gradient(180deg,rgba(47,127,216,.10),transparent),var(--wp-card2)}.wp .wh{display:block;width:44px;height:44px;background:center/contain no-repeat}' . $css . '</style>'
-            . '<div class="card"><div class="hd"><span class="lbl">Stunden · ' . $title . '</span><span class="mut" style="font-size:11px">Tag oben antippen zum Wechseln · Wind/Böen km/h</span></div>'
+        return '<style>.wp .hs{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}.wp .hc{flex:0 0 ' . $px(66) . ';background:var(--wp-card2);border-radius:' . $px(10) . ';padding:' . $px(9) . ' 4px;display:flex;flex-direction:column;align-items:center;gap:' . $px(4) . ';text-align:center}'
+            . '.wp .hc.nt{background:linear-gradient(180deg,rgba(47,127,216,.10),transparent),var(--wp-card2)}.wp .wh{display:block;width:' . $px(46) . ';height:' . $px(46) . ';background:center/contain no-repeat}' . $css . '</style>'
+            . '<div class="card"><div class="hd"><span class="lbl" style="font-size:' . $px(11) . '">Stunden · ' . $title . '</span><span class="mut" style="font-size:' . $px(11) . '">Tag oben antippen zum Wechseln · Wind/Böen km/h</span></div>'
             . '<div class="hs">' . $cells . '</div></div>';
     }
 
     /** 48-h-Meteogramm: Temperatur (Linie), Niederschlag (Balken), Wind und Böen (Linien) */
     private function HourlyChart(array $pts): string
     {
+        $k = $this->HourScale();
         $n = count($pts);
         $W = 960;
-        $L = 34;
+        $L = (int) round(34 * $k);
         $R = 12;
         $x = function ($i) use ($n, $W, $L, $R) {
             return round($L + $i * ($W - $L - $R) / ($n - 1), 1);
@@ -3654,7 +3665,7 @@ class WetterPro extends IPSModule
                 $svg .= '<text x="' . ($x($i) + 4) . '" y="16" class="dn">' . $lbl . '</text>';
             }
             if ($hr % ($n > 121 ? 12 : ($n > 73 ? 6 : 3)) == 0) {
-                $svg .= '<text x="' . $x($i) . '" y="268" text-anchor="middle">' . sprintf('%02d', $hr) . '</text>';
+                $svg .= '<text x="' . $x($i) . '" y="' . round(258 + 11 * $k) . '" text-anchor="middle">' . sprintf('%02d', $hr) . '</text>';
             }
         }
         // Regenbalken + Wahrscheinlichkeit
@@ -3745,9 +3756,9 @@ class WetterPro extends IPSModule
             . '<span><i style="display:inline-block;width:8px;height:10px;background:#3b8ee8;vertical-align:middle;border-radius:2px"></i> Regen (' . $this->Fmt($sumR, 1) . ' mm)</span>'
             . '<span><i style="display:inline-block;width:12px;height:3px;background:#2bb3a3;vertical-align:middle"></i> Wind</span><span><i style="display:inline-block;width:12px;border-top:2px dashed #9fb0c2;vertical-align:middle"></i> Böen</span></span>';
         return '<div class="card"><div class="hd"><span class="lbl">Stundenprognose · ' . (($n - 1) % 24 == 0 && $n > 49 ? (($n - 1) / 24) . ' Tage' : ($n - 1) . ' h') . '</span>' . $legend . '<span class="src">Open-Meteo</span></div>'
-            . '<style>.wp .cx text{fill:var(--wp-mut);font-size:11px;font-family:inherit}.wp .cx .gl{stroke:var(--wp-line);stroke-width:1}.wp .cx .dl{stroke:var(--wp-mut);stroke-width:1;opacity:.45}'
-            . '.wp .cx .nt{fill:var(--wp-text);opacity:.045}.wp .cx .dn{fill:var(--wp-text);font-weight:600;font-size:12px}.wp .cx .tv{fill:var(--wp-text);font-weight:700;font-size:12px}.wp .cx .tv2{fill:var(--wp-text);font-size:11px}.wp .cx .rv{fill:#5fb0ff;font-size:10px}</style>'
-            . '<svg class="cx" viewBox="0 0 ' . $W . ' 274" style="width:100%;height:auto;display:block" role="img" aria-label="Stundenprognose">' . $svg . '</svg></div>';
+            . '<style>.wp .cx text{fill:var(--wp-mut);font-size:' . round(11 * $k) . 'px;font-family:inherit}.wp .cx .gl{stroke:var(--wp-line);stroke-width:1}.wp .cx .dl{stroke:var(--wp-mut);stroke-width:1;opacity:.45}'
+            . '.wp .cx .nt{fill:var(--wp-text);opacity:.045}.wp .cx .dn{fill:var(--wp-text);font-weight:600;font-size:' . round(12 * $k) . 'px}.wp .cx .tv{fill:var(--wp-text);font-weight:700;font-size:' . round(13 * $k) . 'px}.wp .cx .tv2{fill:var(--wp-text);font-size:' . round(11 * $k) . 'px}.wp .cx .rv{fill:#5fb0ff;font-size:' . round(10 * $k) . 'px}</style>'
+            . '<svg class="cx" viewBox="0 0 ' . $W . ' ' . round(264 + 11 * $k) . '" style="width:100%;height:auto;display:block" role="img" aria-label="Stundenprognose">' . $svg . '</svg></div>';
     }
 
     /** Radarschleife der letzten 2 Stunden (plus Kurzfrist-Prognose), läuft per CSS ohne Skript */

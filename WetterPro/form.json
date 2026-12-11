@@ -1465,6 +1465,25 @@
                   "value": 3
                 }
               ]
+            },
+            {
+              "type": "Select",
+              "name": "HourSize",
+              "caption": "Größe Stundenanzeige",
+              "options": [
+                {
+                  "caption": "Normal",
+                  "value": "normal"
+                },
+                {
+                  "caption": "Groß",
+                  "value": "large"
+                },
+                {
+                  "caption": "Sehr groß",
+                  "value": "xlarge"
+                }
+              ]
             }
           ]
         },
