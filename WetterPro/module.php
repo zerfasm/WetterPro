@@ -159,9 +159,8 @@ class WetterPro extends IPSModule
             $this->WriteAttributeString('LastTheme', $theme);
         }
 
-        if ($this->ReadPropertyString('StationMode') == 'webhook') {
-            $this->RegisterWebHook('/hook/wetterpro' . $this->InstanceID);
-        }
+        // WebHook immer registrieren: Station (Ecowitt/WU) und Bedienknöpfe im HTML-Box-Modus
+        $this->RegisterWebHook('/hook/wetterpro' . $this->InstanceID);
 
         if ($this->GetLatLon() === null) {
             $this->SetStatus(201);
@@ -221,8 +220,6 @@ class WetterPro extends IPSModule
         return '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>'
             . '<body style="margin:0;background:transparent"><div id="wpro">' . $html . '</div><script>'
             . 'function handleMessage(d){var h=d;try{var o=JSON.parse(d);if(o&&o.html!==undefined){h=o.html;}}catch(e){}document.getElementById("wpro").innerHTML=h;}'
-            . 'function wproTheme(n){if(typeof requestAction==="function"){requestAction("Design",n);}}'
-            . 'function wproDays(n){if(typeof requestAction==="function"){requestAction("DisplayDays",n);}}'
             . '</script></body></html>';
     }
 
@@ -369,7 +366,18 @@ class WetterPro extends IPSModule
     protected function ProcessHookData()
     {
         $p = array_merge($_GET, $_POST);
-        if (count($p) == 0) {
+        // Bedienknöpfe der HTML-Box (WebFront / Kachel ohne HTML-SDK)
+        if (isset($p['wpro_action'])) {
+            $action = (string) $p['wpro_action'];
+            if (in_array($action, ['Design', 'DisplayDays']) && isset($p['value']) && is_numeric($p['value'])) {
+                $this->RequestAction($action, (int) $p['value']);
+                echo 'OK';
+            } else {
+                echo 'Ungültige Aktion';
+            }
+            return;
+        }
+        if (count($p) == 0 || $this->ReadPropertyString('StationMode') != 'webhook') {
             echo 'WetterPro WebHook';
             return;
         }
@@ -2934,9 +2942,9 @@ class WetterPro extends IPSModule
         }
         $html .= '<div class="hd"><div><div style="font-size:20px;font-weight:700">Wetter' . ($place !== '' ? ' · ' . htmlspecialchars($place) : '') . '</div>'
             . '<div class="mut" style="font-size:12px">' . $this->DateDe(time()) . ' · aktualisiert ' . date('H:i') . ' Uhr</div></div><div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;align-items:center">' . $chips
-            . '<button class="' . ($mode == 0 ? 'on' : '') . '" onclick="wproTheme(0)" aria-label="Dunkler Hintergrund">Dunkel</button>'
-            . '<button class="' . ($mode == 1 ? 'on' : '') . '" onclick="wproTheme(1)" aria-label="Heller Hintergrund">Hell</button>'
-            . '<button class="' . ($mode == 2 ? 'on' : '') . '" onclick="wproTheme(2)" aria-label="Automatisch nach Tag und Nacht">Auto</button></div></div>';
+            . '<button class="' . ($mode == 0 ? 'on' : '') . '" onclick="' . $this->ClickJs('Design', 0) . '" aria-label="Dunkler Hintergrund">Dunkel</button>'
+            . '<button class="' . ($mode == 1 ? 'on' : '') . '" onclick="' . $this->ClickJs('Design', 1) . '" aria-label="Heller Hintergrund">Hell</button>'
+            . '<button class="' . ($mode == 2 ? 'on' : '') . '" onclick="' . $this->ClickJs('Design', 2) . '" aria-label="Automatisch nach Tag und Nacht">Auto</button></div></div>';
 
         // Warnungen
         if ($this->ReadPropertyBoolean('Warnings')) {
@@ -3006,7 +3014,7 @@ class WetterPro extends IPSModule
         $btn = '';
         foreach ([3, 5, 7, 10, 14] as $o) {
             if ($o <= count($v['days'])) {
-                $btn .= '<button class="' . ($o == $n ? 'on' : '') . '" onclick="wproDays(' . $o . ')">' . $o . '</button>';
+                $btn .= '<button class="' . ($o == $n ? 'on' : '') . '" onclick="' . $this->ClickJs('DisplayDays', $o) . '">' . $o . '</button>';
             }
         }
         $html .= '<div class="card"><div class="hd"><span class="lbl">Vorhersage · ' . $n . ' Tage · ' . htmlspecialchars($this->ProviderName($v['provider'])) . '</span><div style="display:flex;gap:4px">' . $btn . '</div></div><div class="fc">';
@@ -3197,6 +3205,19 @@ class WetterPro extends IPSModule
             $b .= '<div title="' . date('H:i', $p[0]) . ' · ' . $this->Fmt($p[1], 1) . ' mm/h" style="flex:1;height:' . $hgt . 'px;background:' . ($p[0] <= $now ? '#3b5a7a' : '#5fb0ff') . ';border-radius:2px 2px 0 0"></div>';
         }
         return '<div style="display:flex;gap:1px;align-items:flex-end;height:28px">' . $b . '</div><div class="row mut" style="font-size:10px"><span>' . date('H:i', $series[0][0]) . '</span><span>jetzt</span><span>' . date('H:i', end($series)[0]) . '</span></div>';
+    }
+
+    /**
+     * Klick-Code für Knöpfe. Läuft ohne eigene Script-Blöcke, damit er auch in der HTML-Box funktioniert:
+     * In der Kachel-Visualisierung über requestAction, sonst über den WebHook des Moduls.
+     */
+    private function ClickJs(string $ident, int $value): string
+    {
+        $url = '/hook/wetterpro' . $this->InstanceID . '?wpro_action=' . $ident . '&value=' . $value;
+        return "this.disabled=true;this.style.opacity=.5;"
+            . "if(typeof requestAction==='function'){requestAction('" . $ident . "'," . $value . ");}"
+            . "else{var u='" . $url . "';try{if(window.location.protocol.indexOf('http')!==0&&window.parent&&window.parent.location){u=window.parent.location.origin+u;}}catch(e){}"
+            . "fetch(u,{credentials:'include'}).catch(function(){var i=new Image();i.src=u;});}";
     }
 
     private function RiskRow(string $label, int $level): string
