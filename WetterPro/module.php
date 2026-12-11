@@ -31,6 +31,8 @@ class WetterPro extends IPSModule
         'F_SunMoon' => true, 'F_Frost' => true, 'F_Thunder' => true, 'F_Lightning' => false, 'F_Dewpoint' => true, 'F_Trend' => true,
         'F_Climate' => true, 'F_Bio' => true, 'F_Migraine' => true, 'F_HeatCold' => true, 'F_Garden' => true, 'F_Snow' => true,
         'F_LateFrost' => true, 'F_Heating' => true, 'F_Statistics' => true,
+        // v1.6 Darstellung & Qualität
+        'F_HourlyChart' => true, 'F_RadarLoop' => true, 'F_MiniTile' => true, 'F_Accuracy' => true, 'F_StationWatch' => true,
     ];
     private const POLLEN = ['Hasel', 'Erle', 'Esche', 'Birke', 'Graeser', 'Roggen', 'Beifuss', 'Ambrosia'];
     private const POLLEN_NAMES = ['Hasel' => 'Hasel', 'Erle' => 'Erle', 'Esche' => 'Esche', 'Birke' => 'Birke', 'Graeser' => 'Gräser', 'Roggen' => 'Roggen', 'Beifuss' => 'Beifuß', 'Ambrosia' => 'Ambrosia'];
@@ -124,6 +126,9 @@ class WetterPro extends IPSModule
         $this->RegisterPropertyInteger('IntervalForecast', 30);
         $this->RegisterPropertyInteger('IntervalWarnings', 5);
         $this->RegisterPropertyBoolean('Archive', true);
+        $this->RegisterPropertyInteger('ChartHours', 48);
+        $this->RegisterPropertyString('TileLayout', 'full');
+        $this->RegisterPropertyInteger('AccuracyDays', 30);
 
         $this->RegisterAttributeString('Climate', '');
         $this->RegisterAttributeInteger('ClimateTry', 0);
@@ -135,6 +140,9 @@ class WetterPro extends IPSModule
         $this->RegisterAttributeInteger('DisplayDays', 0);
         $this->RegisterAttributeString('LastTheme', '');
         $this->RegisterAttributeString('NetatmoToken', '{}');
+        $this->RegisterAttributeString('FcLog', '{}');
+        $this->RegisterAttributeString('AccLog', '[]');
+        $this->RegisterAttributeInteger('StationState', -1);
 
         $this->RegisterTimer('StationTimer', 0, 'WPRO_UpdateStation($_IPS[\'TARGET\']);');
         $this->RegisterTimer('ForecastTimer', 0, 'WPRO_UpdateForecast($_IPS[\'TARGET\']);');
@@ -214,7 +222,7 @@ class WetterPro extends IPSModule
 
     public function GetVisualizationTile()
     {
-        $html = $this->GetBuffer('HTML');
+        $html = $this->GetBuffer($this->ReadPropertyString('TileLayout') == 'mini' && $this->Feat('F_MiniTile') ? 'HTMLMini' : 'HTML');
         if ($html === '') {
             $html = '<div style="padding:20px;font-family:sans-serif">Wetterdaten werden geladen …</div>';
         }
@@ -323,7 +331,8 @@ class WetterPro extends IPSModule
             }
         }
         if ($this->Feat('F_Radar') || $this->Feat('F_Nowcast')) {
-            $j = $this->HttpGetJson('https://api.brightsky.dev/radar?lat=' . $lat . '&lon=' . $lon . '&distance=25000&format=plain&tz=' . $tz, 25);
+            $from = $this->Feat('F_RadarLoop') ? '&date=' . urlencode(date('c', time() - 2 * 3600 - 300)) . '&last_date=' . urlencode(date('c', time() + 2 * 3600)) : '';
+            $j = $this->HttpGetJson('https://api.brightsky.dev/radar?lat=' . $lat . '&lon=' . $lon . '&distance=25000&format=plain&tz=' . $tz . $from, 25);
             if (isset($j['radar'])) {
                 $this->SetBuffer('Radar', json_encode($this->SummarizeRadar($j)));
             }
@@ -479,7 +488,7 @@ class WetterPro extends IPSModule
         $url = 'https://api.open-meteo.com/v1/forecast?latitude=' . $lat . '&longitude=' . $lon . '&timezone=auto&past_days=1&forecast_days=16'
             . '&models=' . urlencode($this->ReadPropertyString('Model'))
             . '&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,shortwave_radiation'
-            . '&hourly=temperature_2m,relative_humidity_2m,dew_point_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,pressure_msl,cloud_cover,visibility,wind_gusts_10m,shortwave_radiation,uv_index,cape,freezing_level_height,snow_depth,soil_temperature_0cm,soil_moisture_0_to_1cm'
+            . '&hourly=temperature_2m,relative_humidity_2m,dew_point_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,pressure_msl,cloud_cover,visibility,wind_speed_10m,wind_gusts_10m,shortwave_radiation,uv_index,cape,freezing_level_height,snow_depth,soil_temperature_0cm,soil_moisture_0_to_1cm'
             . '&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,sunrise,sunset,daylight_duration,sunshine_duration,uv_index_max,precipitation_sum,precipitation_probability_max,snowfall_sum,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,et0_fao_evapotranspiration';
         if ($this->ReadPropertyInteger('Elevation') > 0) {
             $url .= '&elevation=' . $this->ReadPropertyInteger('Elevation');
@@ -1155,7 +1164,34 @@ class WetterPro extends IPSModule
         }
         $h = count($grid);
         $w = $h ? count($grid[0]) : 0;
+        // Bildfolge für die Animation: letzte 2 h alle 10 min, danach Prognose bis +60 min alle 15 min
+        $loop = [];
+        $lastTs = 0;
+        foreach ($frames as $i => $f) {
+            $ts = strtotime($f['timestamp']);
+            $past = $i <= $cur;
+            if ($ts < $now - 2 * 3600 - 300 || $ts > $now + 3600) {
+                continue;
+            }
+            if ($i != $cur && $lastTs > 0 && $ts - $lastTs < ($past ? 600 : 900)) {
+                continue;
+            }
+            if ($past && $i != $cur && (($cur - $i) % 2) != 0) {
+                continue;
+            }
+            $rows = [];
+            foreach ($f['precipitation_5'] as $row) {
+                $s = '';
+                foreach ($row as $val) {
+                    $s .= (string) $this->RadarLevel($val * 0.12);
+                }
+                $rows[] = $s;
+            }
+            $loop[] = ['ts' => $ts, 'fc' => !$past, 'grid' => $rows];
+            $lastTs = $ts;
+        }
         return [
+            'loop' => $loop,
             'ts' => isset($frames[$cur]) ? strtotime($frames[$cur]['timestamp']) : $now,
             'grid' => $lv, 'w' => $w, 'h' => $h,
             'px' => $pos !== null ? $pos['x'] : $w / 2, 'py' => $pos !== null ? $pos['y'] : $h / 2,
@@ -1524,9 +1560,137 @@ class WetterPro extends IPSModule
         $v['clim'] = $this->ClimateDeviation($om);
         $v['heat'] = $this->HeatingView($om, $c, $v['stats']);
         $v['auto'] = $this->Automation($om, $c, $v);
+        $v['watch'] = $this->StationWatch($station);
+        $v['acc'] = $this->Accuracy($om, $c, $days, $v['stats'], $fromStation);
+        $v['chart'] = $this->ChartData($om);
 
         $this->WriteVariables($v);
         $this->Render($v);
+    }
+
+    // ------------------------------------------------------------------ v1.6: Stationsüberwachung, Vorhersagegüte, Stundengrafik
+
+    private function StationWatch(array $station): array
+    {
+        $mode = $this->ReadPropertyString('StationMode');
+        $w = ['active' => false, 'online' => true, 'last' => (int) $station['ts'], 'minutes' => 0];
+        if (!$this->Feat('F_StationWatch') || $mode == 'none') {
+            return $w;
+        }
+        $w['active'] = true;
+        $w['online'] = $station['ts'] > 0 && empty($station['stale']) && $station['temp'] !== null;
+        $w['minutes'] = $station['ts'] > 0 ? intdiv(time() - (int) $station['ts'], 60) : -1;
+        $state = $w['online'] ? 1 : 0;
+        $prev = $this->ReadAttributeInteger('StationState');
+        if ($prev != $state) {
+            $this->WriteAttributeInteger('StationState', $state);
+            if ($prev != -1) {
+                $text = $w['online'] ? 'Wetterstation sendet wieder Daten'
+                    : 'Wetterstation sendet keine Daten mehr' . ($w['minutes'] > 0 ? ' (seit ' . $w['minutes'] . ' min)' : '');
+                $this->LogMessage($text, $w['online'] ? KL_NOTIFY : KL_WARNING);
+                $this->RunEventScript($w['online'] ? 'STATION_ONLINE' : 'STATION_OFFLINE', ['TEXT' => $text, 'LAST' => $w['last']]);
+            }
+        }
+        return $w;
+    }
+
+    /**
+     * Vergleicht die Vortagesprognose (Max, Min, Regen) mit den Messwerten der eigenen Station.
+     * Gemerkt wird jeweils die letzte Prognose für „morgen“ vor Mitternacht.
+     */
+    private function Accuracy(?array $om, array $c, array $days, array $stats, bool $fromStation): array
+    {
+        $r = ['active' => $this->Feat('F_Accuracy'), 'n' => 0, 'tmax' => null, 'tmin' => null, 'bias' => null, 'rainHit' => null,
+            'last' => null, 'list' => [], 'now' => null, 'model' => null];
+        if (!$r['active']) {
+            return $r;
+        }
+        $log = json_decode($this->ReadAttributeString('FcLog'), true) ?: [];
+        $acc = json_decode($this->ReadAttributeString('AccLog'), true) ?: [];
+        // Prognose für morgen merken
+        $tomorrow = date('Y-m-d', strtotime('tomorrow'));
+        foreach ($days as $d) {
+            if (($d['date'] ?? '') == $tomorrow && $d['tmax'] !== null) {
+                $log[$tomorrow] = ['tmax' => round((float) $d['tmax'], 1), 'tmin' => round((float) $d['tmin'], 1), 'rain' => round((float) ($d['rain'] ?? 0), 1)];
+            }
+        }
+        // abgeschlossenen Tag auswerten
+        $cl = $stats['closed'] ?? null;
+        if ($cl !== null && isset($log[$cl['date']]) && $this->ReadPropertyString('StationMode') != 'none') {
+            $f = $log[$cl['date']];
+            $acc[] = [$cl['date'], $f['tmax'], round($cl['tmax'], 1), $f['tmin'], round($cl['tmin'], 1), $f['rain'], round($cl['rain'], 1)];
+        }
+        $keep = max(7, min(365, $this->ReadPropertyInteger('AccuracyDays')));
+        $acc = array_slice($acc, -$keep);
+        $log = array_filter($log, function ($k) {
+            return $k >= date('Y-m-d', strtotime('-3 days'));
+        }, ARRAY_FILTER_USE_KEY);
+        $this->WriteAttributeString('FcLog', json_encode($log));
+        $this->WriteAttributeString('AccLog', json_encode(array_values($acc)));
+
+        $n = count($acc);
+        $r['n'] = $n;
+        if ($n > 0) {
+            $eMax = $eMin = $bias = 0.0;
+            $hit = 0;
+            foreach ($acc as $a) {
+                $eMax += abs($a[1] - $a[2]);
+                $eMin += abs($a[3] - $a[4]);
+                $bias += (($a[1] - $a[2]) + ($a[3] - $a[4])) / 2;
+                $hit += (($a[5] >= 0.5) == ($a[6] >= 0.5)) ? 1 : 0;
+            }
+            $r['tmax'] = round($eMax / $n, 1);
+            $r['tmin'] = round($eMin / $n, 1);
+            $r['bias'] = round($bias / $n, 1);
+            $r['rainHit'] = (int) round($hit / $n * 100);
+            $r['last'] = end($acc);
+            $r['list'] = array_slice($acc, -14);
+        }
+        // Momentane Abweichung Station gegen Modell
+        $i = $this->HourIndex($om);
+        if ($fromStation || $c['used']['Temperature'] == 'station') {
+            $st = $this->ReadStation();
+            if ($i !== null && $st['temp'] !== null && empty($st['stale'])) {
+                $r['model'] = (float) $om['hourly']['temperature_2m'][$i];
+                $r['now'] = round($st['temp'] - $r['model'], 1);
+            }
+        }
+        return $r;
+    }
+
+    private function ChartData(?array $om): array
+    {
+        if (!$this->Feat('F_HourlyChart') || !isset($om['hourly']['time'])) {
+            return [];
+        }
+        $i0 = $this->HourIndex($om);
+        if ($i0 === null) {
+            return [];
+        }
+        $hours = max(12, min(72, $this->ReadPropertyInteger('ChartHours')));
+        $h = $om['hourly'];
+        $ll = $this->GetLatLon() ?? [50.0, 10.0];
+        $sun = [];
+        $out = [];
+        for ($i = $i0; $i < min(count($h['time']), $i0 + $hours + 1); $i++) {
+            $ts = strtotime($h['time'][$i]);
+            $dk = date('Y-m-d', $ts);
+            if (!isset($sun[$dk])) {
+                $si = date_sun_info(strtotime($dk . ' 12:00'), $ll[0], $ll[1]);
+                $sun[$dk] = [is_int($si['sunrise']) ? $si['sunrise'] : 0, is_int($si['sunset']) ? $si['sunset'] : 0];
+            }
+            $out[] = [
+                'ts'   => $ts,
+                'night' => $ts + 1800 < $sun[$dk][0] || $ts + 1800 > $sun[$dk][1],
+                't'    => $h['temperature_2m'][$i] ?? null,
+                'r'    => (float) ($h['precipitation'][$i] ?? 0),
+                'p'    => $h['precipitation_probability'][$i] ?? null,
+                'w'    => $h['wind_speed_10m'][$i] ?? null,
+                'g'    => $h['wind_gusts_10m'][$i] ?? null,
+                'code' => $h['weather_code'][$i] ?? null,
+            ];
+        }
+        return $out;
     }
 
     private function DewPoint(float $t, float $rh): float
@@ -1635,9 +1799,13 @@ class WetterPro extends IPSModule
         $s += ['day' => $today, 'rainDay' => 0.0, 'tSum' => 0.0, 'tCnt' => 0, 'min' => null, 'minT' => '', 'max' => null, 'maxT' => '',
             'gustMax' => 0.0, 'periods' => [], 'months' => [], 'rec' => [], 'hdd' => []];
 
+        $closed = null;
         if ($s['day'] != $today) {
             // Vortag abschließen
             $prev = strtotime($s['day']);
+            if ($s['tCnt'] > 0 && $s['min'] !== null) {
+                $closed = ['date' => $s['day'], 'tmin' => (float) $s['min'], 'tmax' => (float) $s['max'], 'rain' => (float) $s['rainDay']];
+            }
             $rain = (float) $s['rainDay'];
             foreach (['W' => date('o-W', $prev), 'M' => date('Y-m', $prev), 'Y' => date('Y', $prev)] as $p => $key) {
                 if (($s['periods'][$p]['key'] ?? '') != $key) {
@@ -1723,6 +1891,7 @@ class WetterPro extends IPSModule
             'hddM' => ($s['hdd']['M']['key'] ?? '') == date('Y-m') ? $s['hdd']['M']['sum'] : 0.0,
             'hddY' => ($s['hdd']['Y']['key'] ?? '') == date('Y') ? $s['hdd']['Y']['sum'] : 0.0,
             'tMean' => $s['tCnt'] ? $s['tSum'] / $s['tCnt'] : null,
+            'closed' => $closed,
         ];
     }
 
@@ -2225,6 +2394,16 @@ class WetterPro extends IPSModule
             $d[] = [$ident, $name, $type, $profile, $cond, $archive];
         };
         $add('Tile', 'Wetter (HTML)', 3, '~HTMLBox');
+        $add('TileMini', 'Wetter kompakt (HTML)', 3, '~HTMLBox', $this->Feat('F_MiniTile'));
+        $sw = $this->Feat('F_StationWatch') && $this->ReadPropertyString('StationMode') != 'none';
+        $add('StationOnline', 'Wetterstation erreichbar', 0, 'WPRO.Online', $sw);
+        $add('StationLastSeen', 'Wetterstation letzte Daten', 1, '~UnixTimestamp', $sw);
+        $ac = $this->Feat('F_Accuracy');
+        $add('AccTmax', 'Prognosefehler Höchstwert (Ø)', 2, 'WPRO.Kelvin', $ac);
+        $add('AccTmin', 'Prognosefehler Tiefstwert (Ø)', 2, 'WPRO.Kelvin', $ac);
+        $add('AccRainHit', 'Regen-Trefferquote', 1, 'WPRO.Percent', $ac);
+        $add('AccDays', 'Ausgewertete Tage', 1, '', $ac);
+        $add('AccNow', 'Abweichung Station/Modell jetzt', 2, 'WPRO.Kelvin', $ac);
         $add('Design', 'Kachel-Hintergrund', 1, 'WPRO.Theme');
         $add('Temperature', 'Temperatur', 2, 'WPRO.Temperature', true, true);
         $add('FeelsLike', 'Gefühlte Temperatur', 2, 'WPRO.Temperature', $this->Feat('F_Dewpoint'), true);
@@ -2501,6 +2680,20 @@ class WetterPro extends IPSModule
         $this->SetIf('RainMonth', $st['rainMonth']);
         $this->SetIf('RainYear', $st['rainYear']);
         $this->SetIf('RecordText', $this->RecordLines($st['rec']));
+        if ($v['watch']['active']) {
+            $this->SetIf('StationOnline', $v['watch']['online']);
+            if ($v['watch']['last'] > 0) {
+                $this->SetIf('StationLastSeen', $v['watch']['last']);
+            }
+        }
+        $a = $v['acc'];
+        if ($a['active']) {
+            $this->SetIf('AccTmax', $a['tmax']);
+            $this->SetIf('AccTmin', $a['tmin']);
+            $this->SetIf('AccRainHit', $a['rainHit']);
+            $this->SetIf('AccDays', $a['n']);
+            $this->SetIf('AccNow', $a['now']);
+        }
 
         foreach ($v['auto'] as $k => $x) {
             $this->SetIf('A_' . $k, $x[0]);
@@ -2555,6 +2748,7 @@ class WetterPro extends IPSModule
         $this->Profile('WPRO.SnowLoad', 1, '', ' kg/m²', 0);
         $this->Profile('WPRO.Kd', 2, '', ' Kd', 1);
         $this->Profile('WPRO.AQI', 1, '', '', 0);
+        $this->Profile('WPRO.Online', 0, '', '', 0, [[0, 'keine Daten', 0xE53935], [1, 'online', 0x3FB950]]);
         $this->Profile('WPRO.Theme', 1, '', '', 0, [[0, 'Dunkel', 0x151F2B], [1, 'Hell', 0xFFFFFF], [2, 'Automatisch (Tag/Nacht)', -1]]);
         $this->Profile('WPRO.WarnLevel', 1, '', '', 0, [
             [0, 'Keine Warnung', 0x3FB950], [1, 'Wetterwarnung', 0xFFEB3B], [2, 'Markantes Wetter', 0xFB8C00], [3, 'Unwetter', 0xE53935], [4, 'Extremes Unwetter', 0x880E4F]]);
@@ -3017,6 +3211,15 @@ class WetterPro extends IPSModule
             . '<button class="' . ($mode == 1 ? 'on' : '') . '" onclick="' . $this->ClickJs('Design', 1) . '" aria-label="Heller Hintergrund">Hell</button>'
             . '<button class="' . ($mode == 2 ? 'on' : '') . '" onclick="' . $this->ClickJs('Design', 2) . '" aria-label="Automatisch nach Tag und Nacht">Auto</button></div></div>';
 
+        // Stationsausfall
+        $sw = $v['watch'];
+        if ($sw['active'] && !$sw['online']) {
+            $since = $sw['minutes'] < 0 ? 'noch keine Daten empfangen' : 'seit ' . $this->Duration($sw['minutes']) . ' keine Daten (zuletzt ' . date('d.m. H:i', $sw['last']) . ' Uhr)';
+            $html .= '<div style="background:var(--wp-card);border:1px solid #e53935;border-left:5px solid #e53935;border-radius:12px;padding:10px 14px;display:flex;flex-direction:column;gap:2px">'
+                . '<b style="font-size:14px;color:#ff8a8a">Eigene Wetterstation sendet keine Daten</b><span class="mut" style="font-size:12px">' . htmlspecialchars($since)
+                . ' · Werte kommen solange aus den Ausweichquellen.</span></div>';
+        }
+
         // Warnungen
         if ($this->ReadPropertyBoolean('Warnings')) {
             foreach (array_slice($v['alerts']['list'], 0, 3) as $a) {
@@ -3097,13 +3300,17 @@ class WetterPro extends IPSModule
                 . '<span style="font-size:11px;color:#5fb0ff">' . ($d['prob'] !== null ? (int) $d['prob'] . ' % · ' : '') . $this->Fmt($d['rain'], 1) . ' mm</span>'
                 . '<span class="mut" style="font-size:11px">' . $this->Fmt($d['gust'], 0) . ' km/h</span></div>';
         }
-        $html .= '</div></div><div class="grid">';
+        $html .= '</div></div>';
+        if ($this->Feat('F_HourlyChart') && count($v['chart']) > 2) {
+            $html .= $this->HourlyChart($v['chart']);
+        }
+        $html .= '<div class="grid">';
 
         // Radar
         if ($this->Feat('F_Radar') || $this->Feat('F_Nowcast')) {
             $html .= '<div class="card"><div class="hd"><span class="lbl">Regenradar</span><span class="src">DWD RADOLAN' . (isset($v['radar']['ts']) ? ' · ' . date('H:i', $v['radar']['ts']) : '') . '</span></div>';
             if ($this->Feat('F_Radar') && $v['radar']) {
-                $html .= $this->RadarSvg($v['radar']);
+                $html .= ($this->Feat('F_RadarLoop') && count($v['radar']['loop'] ?? []) > 1) ? $this->RadarLoopSvg($v['radar']) : $this->RadarSvg($v['radar']);
                 $html .= $this->RadarTimeline($v['radar']['series'] ?? []);
             }
             $html .= '<div style="font-size:13px;font-weight:600">' . htmlspecialchars($v['nowcast']['text']) . '</div></div>';
@@ -3206,6 +3413,10 @@ class WetterPro extends IPSModule
                 . '<div class="row"><span>Heizempfehlung</span><b style="color:' . ($h['k'] > 0 ? '#ffb36b' : ($h['k'] < 0 ? '#5fb0ff' : 'inherit')) . '">' . htmlspecialchars($h['text']) . '</b></div>'
                 . '<div class="row"><span>Tagesmittel morgen / 3 Tage</span><b>' . $this->Fmt($h['tomorrow'], 1) . '° / ' . $this->Fmt($h['next3'], 1) . '°</b></div></div>';
         }
+        // Vorhersagegüte
+        if ($v['acc']['active']) {
+            $html .= $this->AccuracyCard($v['acc'], $v['provider']);
+        }
         // Hausautomation
         if (count($v['auto'])) {
             $labels = ['Storm' => 'Sturmschutz Markise / Raffstore', 'Irrigation' => 'Bewässerung', 'Frost' => 'Frostschutz', 'Ice' => 'Glatteis Auffahrt',
@@ -3245,19 +3456,332 @@ class WetterPro extends IPSModule
         }
         $html .= '</div>';
 
-        if (!$dark) {
-            // Textfarben für hellen Hintergrund abdunkeln (Kontrast)
-            $map = ['#ffb36b' => '#b45309', '#5fb0ff' => '#1f6fd1', '#ff8a5c' => '#c2410c', '#ff9b7a' => '#c2410c', '#6fdc8c' => '#15803d',
-                '#3fb950' => '#15803d', '#8bc34a' => '#4d7c0f', '#ffc107' => '#a16207', '#fb8c00' => '#c2410c', '#e53935' => '#b91c1c'];
-            $html = preg_replace_callback('/(?<![-\w])color:(#[0-9a-f]{6})/i', function ($m) use ($map) {
-                return 'color:' . ($map[strtolower($m[1])] ?? $m[1]);
-            }, $html);
-        }
+        $html = $this->Contrast($html, $dark);
         $this->SetBuffer('HTML', $html);
         $this->SetIf('Tile', $html);
-        if (method_exists($this, 'UpdateVisualizationValue')) {
-            @$this->UpdateVisualizationValue(json_encode(['html' => $html]));
+
+        $mini = '';
+        if ($this->Feat('F_MiniTile')) {
+            $mini = $this->Contrast($this->RenderMini($v, $css, $mode), $dark);
+            $this->SetBuffer('HTMLMini', $mini);
+            $this->SetIf('TileMini', $mini);
         }
+        if (method_exists($this, 'UpdateVisualizationValue')) {
+            $useMini = $this->ReadPropertyString('TileLayout') == 'mini' && $mini !== '';
+            @$this->UpdateVisualizationValue(json_encode(['html' => $useMini ? $mini : $html]));
+        }
+    }
+
+    private function Contrast(string $html, bool $dark): string
+    {
+        if ($dark) {
+            return $html;
+        }
+        // Textfarben für hellen Hintergrund abdunkeln (Kontrast)
+        $map = ['#ffb36b' => '#b45309', '#5fb0ff' => '#1f6fd1', '#ff8a5c' => '#c2410c', '#ff9b7a' => '#c2410c', '#6fdc8c' => '#15803d', '#ff8a8a' => '#b91c1c',
+            '#3fb950' => '#15803d', '#8bc34a' => '#4d7c0f', '#ffc107' => '#a16207', '#fb8c00' => '#c2410c', '#e53935' => '#b91c1c'];
+        return preg_replace_callback('/(?<![-\w])color:(#[0-9a-f]{6})/i', function ($m) use ($map) {
+            return 'color:' . ($map[strtolower($m[1])] ?? $m[1]);
+        }, $html);
+    }
+
+    private function Duration(int $min): string
+    {
+        if ($min < 120) {
+            return $min . ' min';
+        }
+        if ($min < 48 * 60) {
+            return intdiv($min, 60) . ' h';
+        }
+        return intdiv($min, 1440) . ' Tagen';
+    }
+
+    /** 48-h-Meteogramm: Temperatur (Linie), Niederschlag (Balken), Wind und Böen (Linien) */
+    private function HourlyChart(array $pts): string
+    {
+        $n = count($pts);
+        $W = 960;
+        $L = 34;
+        $R = 12;
+        $x = function ($i) use ($n, $W, $L, $R) {
+            return round($L + $i * ($W - $L - $R) / ($n - 1), 1);
+        };
+        $bw = ($W - $L - $R) / ($n - 1);
+        $ts = array_column($pts, 't');
+        $tv = array_filter($ts, function ($a) {
+            return $a !== null;
+        });
+        $tmin = floor(min($tv)) - 1;
+        $tmax = ceil(max($tv)) + 1;
+        if ($tmax - $tmin < 6) {
+            $tmax += 3;
+            $tmin -= 3;
+        }
+        // Bereiche: Temperatur 28–128, Regen 140–188, Wind 200–250, Achse 266
+        $yT = function ($t) use ($tmin, $tmax) {
+            return round(128 - ($t - $tmin) / ($tmax - $tmin) * 100, 1);
+        };
+        $rmax = max(2.0, max(array_column($pts, 'r')));
+        $wv = array_merge(array_filter(array_column($pts, 'g'), 'is_numeric'), array_filter(array_column($pts, 'w'), 'is_numeric'), [30]);
+        $wmax = ceil(max($wv) / 10) * 10;
+        $yW = function ($w) use ($wmax) {
+            return round(250 - $w / $wmax * 50, 1);
+        };
+        $svg = '';
+        // Nacht
+        $start = null;
+        foreach ($pts as $i => $p) {
+            if ($p['night'] && $start === null) {
+                $start = $i;
+            }
+            if ((!$p['night'] || $i == $n - 1) && $start !== null) {
+                $end = $p['night'] ? $i : $i - 1;
+                $x0 = max($L, $x($start) - $bw / 2);
+                $x1 = min($W - $R, $x($end) + $bw / 2);
+                $svg .= '<rect x="' . $x0 . '" y="22" width="' . round($x1 - $x0, 1) . '" height="232" class="nt"/>';
+                $start = null;
+            }
+        }
+        // Raster und Achsen
+        $step = $tmax - $tmin > 16 ? 5 : 2;
+        for ($t = ceil($tmin / $step) * $step; $t <= $tmax; $t += $step) {
+            $svg .= '<line x1="' . $L . '" x2="' . ($W - $R) . '" y1="' . $yT($t) . '" y2="' . $yT($t) . '" class="gl"/><text x="' . ($L - 5) . '" y="' . ($yT($t) + 4) . '" text-anchor="end">' . $t . '°</text>';
+        }
+        if ($tmin < 0 && $tmax > 0) {
+            $svg .= '<line x1="' . $L . '" x2="' . ($W - $R) . '" y1="' . $yT(0) . '" y2="' . $yT(0) . '" stroke="#5fb0ff" stroke-width="1" stroke-dasharray="4 3" opacity=".7"/>';
+        }
+        $svg .= '<text x="' . ($L - 5) . '" y="150" text-anchor="end">mm</text><text x="' . ($L - 5) . '" y="246" text-anchor="end">km/h</text>';
+        $svg .= '<line x1="' . $L . '" x2="' . ($W - $R) . '" y1="188" y2="188" class="gl"/><line x1="' . $L . '" x2="' . ($W - $R) . '" y1="250" y2="250" class="gl"/>';
+        foreach ($pts as $i => $p) {
+            $hr = (int) date('G', $p['ts']);
+            if ($hr == 0 && $i > 0) {
+                $svg .= '<line x1="' . $x($i) . '" x2="' . $x($i) . '" y1="6" y2="254" class="dl"/>';
+            }
+            if ($hr == 0 || ($i == 0 && $hr < 18)) {
+                $lbl = $i == 0 ? 'Heute' : (date('Y-m-d', $p['ts']) == date('Y-m-d', strtotime('tomorrow')) ? 'Morgen' : $this->WeekdayDe($p['ts']) . ' ' . date('d.m.', $p['ts']));
+                $svg .= '<text x="' . ($x($i) + 4) . '" y="16" class="dn">' . $lbl . '</text>';
+            }
+            if ($hr % 3 == 0) {
+                $svg .= '<text x="' . $x($i) . '" y="268" text-anchor="middle">' . sprintf('%02d', $hr) . '</text>';
+            }
+        }
+        // Regenbalken + Wahrscheinlichkeit
+        foreach ($pts as $i => $p) {
+            if ($p['r'] >= 0.05) {
+                $hgt = max(2, round($p['r'] / $rmax * 46, 1));
+                $op = $p['p'] !== null ? max(.35, min(1, $p['p'] / 100)) : 1;
+                $svg .= '<rect x="' . round($x($i) - $bw * .4, 1) . '" y="' . (188 - $hgt) . '" width="' . round($bw * .8, 1) . '" height="' . $hgt . '" rx="1.5" fill="#3b8ee8" opacity="' . round($op, 2) . '"><title>'
+                    . date('H:i', $p['ts']) . ' · ' . $this->Fmt($p['r'], 1) . ' mm' . ($p['p'] !== null ? ' · ' . (int) $p['p'] . ' %' : '') . '</title></rect>';
+                if ($p['r'] >= $rmax * .6) {
+                    $svg .= '<text x="' . $x($i) . '" y="' . (184 - $hgt) . '" text-anchor="middle" class="rv">' . $this->Fmt($p['r'], 1) . '</text>';
+                }
+            }
+        }
+        // Wind und Böen
+        $wl = $gl = '';
+        foreach ($pts as $i => $p) {
+            if ($p['w'] !== null) {
+                $wl .= ($wl === '' ? 'M' : 'L') . $x($i) . ' ' . $yW((float) $p['w']);
+            }
+            if ($p['g'] !== null) {
+                $gl .= ($gl === '' ? 'M' : 'L') . $x($i) . ' ' . $yW((float) $p['g']);
+            }
+        }
+        $svg .= '<text x="' . ($L - 5) . '" y="' . ($yW($wmax) + 4) . '" text-anchor="end">' . $wmax . '</text>';
+        $svg .= '<path d="' . $gl . '" fill="none" stroke="#9fb0c2" stroke-width="1.5" stroke-dasharray="4 3"/><path d="' . $wl . '" fill="none" stroke="#2bb3a3" stroke-width="2"/>';
+        // Temperatur mit Fläche
+        $line = '';
+        $first = $last = null;
+        foreach ($pts as $i => $p) {
+            if ($p['t'] === null) {
+                continue;
+            }
+            $line .= ($line === '' ? 'M' : 'L') . $x($i) . ' ' . $yT((float) $p['t']);
+            $first = $first ?? $i;
+            $last = $i;
+        }
+        $svg .= '<defs><linearGradient id="wptg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff9b6b" stop-opacity=".35"/><stop offset="1" stop-color="#ff9b6b" stop-opacity="0"/></linearGradient></defs>'
+            . '<path d="' . $line . 'L' . $x($last) . ' 128L' . $x($first) . ' 128Z" fill="url(#wptg)"/><path d="' . $line . '" fill="none" stroke="#ff9b6b" stroke-width="2.5" stroke-linejoin="round"/>';
+        // Extremwerte und Werte alle 6 h beschriften
+        $iMax = $iMin = null;
+        foreach ($pts as $i => $p) {
+            if ($p['t'] === null) {
+                continue;
+            }
+            if ($iMax === null || $p['t'] > $pts[$iMax]['t']) {
+                $iMax = $i;
+            }
+            if ($iMin === null || $p['t'] < $pts[$iMin]['t']) {
+                $iMin = $i;
+            }
+        }
+        foreach ($pts as $i => $p) {
+            if ($p['t'] === null) {
+                continue;
+            }
+            $hr = (int) date('G', $p['ts']);
+            $ext = $i === $iMax || $i === $iMin;
+            if ($ext || ($hr % 6 == 0 && abs($i - $iMax) > 2 && abs($i - $iMin) > 2)) {
+                $y = $yT((float) $p['t']);
+                $svg .= '<circle cx="' . $x($i) . '" cy="' . $y . '" r="' . ($ext ? 3.5 : 2.5) . '" fill="#ff9b6b"/>'
+                    . '<text x="' . $x($i) . '" y="' . ($i === $iMin ? $y + 15 : $y - 7) . '" text-anchor="middle" class="' . ($ext ? 'tv' : 'tv2') . '">' . $this->Fmt($p['t'], $ext ? 1 : 0) . '°</text>';
+            }
+        }
+        $sumR = array_sum(array_column($pts, 'r'));
+        $legend = '<span style="display:flex;gap:10px;flex-wrap:wrap;font-size:11px" class="mut"><span><i style="display:inline-block;width:12px;height:3px;background:#ff9b6b;vertical-align:middle;border-radius:2px"></i> Temperatur</span>'
+            . '<span><i style="display:inline-block;width:8px;height:10px;background:#3b8ee8;vertical-align:middle;border-radius:2px"></i> Regen (' . $this->Fmt($sumR, 1) . ' mm)</span>'
+            . '<span><i style="display:inline-block;width:12px;height:3px;background:#2bb3a3;vertical-align:middle"></i> Wind</span><span><i style="display:inline-block;width:12px;border-top:2px dashed #9fb0c2;vertical-align:middle"></i> Böen</span></span>';
+        return '<div class="card"><div class="hd"><span class="lbl">Stundenprognose · ' . ($n - 1) . ' h</span>' . $legend . '<span class="src">Open-Meteo</span></div>'
+            . '<style>.wp .cx text{fill:var(--wp-mut);font-size:11px;font-family:inherit}.wp .cx .gl{stroke:var(--wp-line);stroke-width:1}.wp .cx .dl{stroke:var(--wp-mut);stroke-width:1;opacity:.45}'
+            . '.wp .cx .nt{fill:var(--wp-text);opacity:.045}.wp .cx .dn{fill:var(--wp-text);font-weight:600;font-size:12px}.wp .cx .tv{fill:var(--wp-text);font-weight:700;font-size:12px}.wp .cx .tv2{fill:var(--wp-text);font-size:11px}.wp .cx .rv{fill:#5fb0ff;font-size:10px}</style>'
+            . '<svg class="cx" viewBox="0 0 ' . $W . ' 274" style="width:100%;height:auto;display:block" role="img" aria-label="Stundenprognose">' . $svg . '</svg></div>';
+    }
+
+    /** Radarschleife der letzten 2 Stunden (plus Kurzfrist-Prognose), läuft per CSS ohne Skript */
+    private function RadarLoopSvg(array $r): string
+    {
+        $w = (int) $r['w'];
+        $h = (int) $r['h'];
+        $frames = $r['loop'];
+        $n = count($frames);
+        if ($w == 0 || $h == 0 || $n < 2) {
+            return $this->RadarSvg($r);
+        }
+        $colors = [1 => '#2f7fd8', 2 => '#38c172', 3 => '#f6c343', 4 => '#f08c2e', 5 => '#d63c3c'];
+        $step = 0.7;
+        $hold = 2.1; // aktuelles Bild länger zeigen
+        $total = $n * $step + $hold;
+        $curIdx = 0;
+        foreach ($frames as $i => $f) {
+            if (!$f['fc']) {
+                $curIdx = $i;
+            }
+        }
+        $groups = '';
+        $t0 = 0.0;
+        $kf = '';
+        foreach ($frames as $i => $f) {
+            $dur = $step + ($i == $curIdx ? $hold : 0);
+            $a = round($t0 / $total * 100, 3);
+            $b = round(($t0 + $dur) / $total * 100, 3);
+            $kf .= '@keyframes wprf' . $i . '{0%{opacity:0}' . ($a > 0 ? $a . '%{opacity:0}' : '') . ($a > 0 ? ($a + 0.001) : 0) . '%{opacity:1}' . $b . '%{opacity:1}' . ($b < 100 ? ($b + 0.001) . '%{opacity:0}100%{opacity:0}' : '') . '}';
+            $paths = [];
+            foreach ($f['grid'] as $y => $row) {
+                $len = strlen($row);
+                $xx = 0;
+                while ($xx < $len) {
+                    $l = (int) $row[$xx];
+                    $s0 = $xx;
+                    while ($xx < $len && (int) $row[$xx] == $l) {
+                        $xx++;
+                    }
+                    if ($l > 0) {
+                        $paths[$l] = ($paths[$l] ?? '') . 'M' . $s0 . ' ' . $y . 'h' . ($xx - $s0) . 'v1h-' . ($xx - $s0) . 'z';
+                    }
+                }
+            }
+            $g = '';
+            foreach ($paths as $l => $d) {
+                $g .= '<path d="' . $d . '" fill="' . $colors[$l] . '"/>';
+            }
+            $label = date('H:i', $f['ts']) . ($f['fc'] ? ' Prognose' : ($i == $curIdx ? ' jetzt' : ''));
+            $px = round($i / max(1, $n - 1) * ($w - 2) + 1, 2);
+            $g .= '<rect x="0" y="' . ($h - 1.6) . '" width="' . $px . '" height="1.6" fill="' . ($f['fc'] ? '#f6c343' : '#2f7fd8') . '"/>'
+                . '<rect x="' . ($w - ($f['fc'] ? 22.5 : 17)) . '" y="0.8" width="' . ($f['fc'] ? 21.7 : 16.2) . '" height="4.4" rx="1" fill="rgba(0,0,0,.55)"/><text x="' . ($w - 1.6) . '" y="4.1" font-size="3" text-anchor="end" fill="' . ($f['fc'] ? '#f6c343' : '#fff') . '">' . $label . '</text>';
+            $groups .= '<g style="opacity:0;animation:wprf' . $i . ' ' . round($total, 2) . 's linear infinite">' . $g . '</g>';
+            $t0 += $dur;
+        }
+        $px = round((float) $r['px'], 1);
+        $py = round((float) $r['py'], 1);
+        return '<style>' . $kf . '</style><svg viewBox="0 0 ' . $w . ' ' . $h . '" preserveAspectRatio="xMidYMid meet" style="width:100%;height:190px;display:block;border-radius:8px" role="img" aria-label="Regenradar Animation">'
+            . '<rect width="' . $w . '" height="' . $h . '" style="fill:var(--wp-radar,#1f2c22)"/>' . $groups
+            . '<circle cx="' . $px . '" cy="' . $py . '" r="10" fill="none" stroke="#9fb0c2" stroke-width=".3" stroke-dasharray="1 1"/>'
+            . '<circle cx="' . $px . '" cy="' . $py . '" r="20" fill="none" stroke="#9fb0c2" stroke-width=".3" stroke-dasharray="1 1"/>'
+            . '<circle cx="' . $px . '" cy="' . $py . '" r="1.2" fill="#fff" stroke="#1d2733" stroke-width=".3"/><text x="1" y="4" font-size="3" fill="#9fb0c2">N ↑ · 10/20 km</text></svg>'
+            . '<div class="row mut" style="font-size:10px"><span>letzte 2 h + 1 h Prognose</span><span style="white-space:nowrap"><i style="display:inline-block;width:8px;height:8px;background:#2f7fd8;border-radius:2px"></i> leicht '
+            . '<i style="display:inline-block;width:8px;height:8px;background:#38c172;border-radius:2px"></i> '
+            . '<i style="display:inline-block;width:8px;height:8px;background:#f6c343;border-radius:2px"></i> '
+            . '<i style="display:inline-block;width:8px;height:8px;background:#f08c2e;border-radius:2px"></i> '
+            . '<i style="display:inline-block;width:8px;height:8px;background:#d63c3c;border-radius:2px"></i> stark</span></div>';
+    }
+
+    private function AccuracyCard(array $a, string $provider): string
+    {
+        $html = '<div class="card"><div class="hd"><span class="lbl">Vorhersagegüte</span><span class="src">' . htmlspecialchars($this->ProviderName($provider)) . ' vs. Station</span></div>';
+        if ($this->ReadPropertyString('StationMode') == 'none') {
+            return $html . '<span class="mut" style="font-size:12px">Braucht eine eigene Wetterstation.</span></div>';
+        }
+        if ($a['now'] !== null) {
+            $html .= '<div class="row"><span>Jetzt: Station gegen Modell</span><b style="color:' . (abs($a['now']) >= 2 ? '#ffb36b' : '#3fb950') . '">' . ($a['now'] > 0 ? '+' : '') . $this->Fmt($a['now'], 1) . ' K</b></div>';
+        }
+        if ($a['n'] == 0) {
+            return $html . '<span class="mut" style="font-size:12px">Die Auswertung startet morgen: Jeden Tag wird die Vortagesprognose (Höchst-, Tiefstwert, Regen) mit deiner Station verglichen.</span></div>';
+        }
+        $q = function ($e) {
+            return $e <= 1.0 ? ['sehr gut', '#3fb950'] : ($e <= 2.0 ? ['gut', '#8bc34a'] : ($e <= 3.0 ? ['mäßig', '#ffc107'] : ['schwach', '#fb8c00']));
+        };
+        [$tq, $tc] = $q(($a['tmax'] + $a['tmin']) / 2);
+        $html .= '<div style="display:flex;align-items:baseline;gap:8px"><span style="font-size:30px;font-weight:700;color:' . $tc . '">' . $tq . '</span><span class="mut" style="font-size:12px">' . $a['n'] . ' Tage ausgewertet</span></div>'
+            . '<div class="kv" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div><span class="lbl">Höchstwert</span><b>± ' . $this->Fmt($a['tmax'], 1) . ' K</b></div>'
+            . '<div><span class="lbl">Tiefstwert</span><b>± ' . $this->Fmt($a['tmin'], 1) . ' K</b></div><div><span class="lbl">Regen ja/nein</span><b>' . $a['rainHit'] . ' %</b></div></div>';
+        if ($a['bias'] !== null && abs($a['bias']) >= 0.5) {
+            $html .= '<div class="mut" style="font-size:12px">Die Prognose ist bei dir im Mittel ' . $this->Fmt(abs($a['bias']), 1) . ' K zu ' . ($a['bias'] > 0 ? 'warm' : 'kalt') . '.</div>';
+        }
+        // Fehler Höchstwert der letzten 14 Tage
+        $bars = '';
+        foreach ($a['list'] as $e) {
+            $d = $e[1] - $e[2];
+            $hgt = max(2, min(30, round(abs($d) * 10)));
+            $bars .= '<div title="' . date('d.m.', strtotime($e[0])) . ': Prognose ' . $this->Fmt($e[1], 1) . '° · gemessen ' . $this->Fmt($e[2], 1) . '°" style="flex:1;display:flex;flex-direction:column;justify-content:' . ($d >= 0 ? 'flex-end' : 'flex-start') . ';height:60px">'
+                . '<div style="height:30px;display:flex;align-items:flex-end">' . ($d >= 0 ? '<i style="display:block;width:100%;height:' . $hgt . 'px;background:#ff9b6b;border-radius:2px 2px 0 0"></i>' : '') . '</div>'
+                . '<div style="height:30px;display:flex;align-items:flex-start">' . ($d < 0 ? '<i style="display:block;width:100%;height:' . $hgt . 'px;background:#5fb0ff;border-radius:0 0 2px 2px"></i>' : '') . '</div></div>';
+        }
+        $html .= '<div><div class="mut" style="font-size:11px;margin-bottom:3px">Fehler Höchstwert je Tag (oben zu warm, unten zu kalt)</div><div style="display:flex;gap:3px;background:linear-gradient(var(--wp-line),var(--wp-line)) 0 50%/100% 1px no-repeat">' . $bars . '</div></div>';
+        $l = $a['last'];
+        $html .= '<div class="row" style="font-size:12px;border-top:1px solid var(--wp-line);padding-top:7px"><span class="mut">' . date('d.m.', strtotime($l[0])) . ' Prognose / gemessen</span><b>'
+            . $this->Fmt($l[1], 0) . '° / ' . $this->Fmt($l[2], 1) . '° · ' . $this->Fmt($l[3], 0) . '° / ' . $this->Fmt($l[4], 1) . '° · ' . $this->Fmt($l[5], 1) . ' / ' . $this->Fmt($l[6], 1) . ' mm</b></div>';
+        return $html . '</div>';
+    }
+
+    /** Kompakte Kachel für Handy oder Wand-Tablet */
+    private function RenderMini(array $v, string $css, int $mode): string
+    {
+        $c = $v['c'];
+        $code = (int) ($c['code'] ?? 3);
+        $place = $this->ReadPropertyString('PlaceName');
+        $st = $v['stats'];
+        $mx = $st['max'] ?? ($v['days'][0]['tmax'] ?? null);
+        $mn = $st['min'] ?? ($v['days'][0]['tmin'] ?? null);
+        $photo = $this->PhotoFor($code, (bool) $c['isDay']);
+        $html = $css . '<style>.wp.mini{padding:12px;gap:10px;max-width:520px}.wp.mini .md{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.wp.mini .day{padding:7px 4px}</style><div class="wp mini">';
+        $html .= '<div class="hd"><b style="font-size:15px">' . ($place !== '' ? htmlspecialchars($place) : 'Wetter') . '</b><span class="mut" style="font-size:11px">' . $this->WeekdayDe(time()) . ' ' . date('H:i') . '</span></div>';
+        $sw = $v['watch'];
+        if ($sw['active'] && !$sw['online']) {
+            $html .= '<div style="font-size:12px;font-weight:600;color:#ff8a8a">⚠ Station sendet keine Daten</div>';
+        }
+        if ($this->ReadPropertyBoolean('Warnings') && count($v['alerts']['list'])) {
+            $al = $v['alerts']['list'][0];
+            $html .= '<div style="background:' . self::WARN_COLORS[$al['level']] . ';color:' . ($al['level'] == 1 ? '#1d2733' : '#fff') . ';border-radius:10px;padding:7px 10px;font-size:12px;font-weight:600">'
+                . htmlspecialchars($al['event'] !== '' ? 'DWD: ' . mb_convert_case($al['event'], MB_CASE_TITLE, 'UTF-8') : $al['headline']) . (count($v['alerts']['list']) > 1 ? ' (+' . (count($v['alerts']['list']) - 1) . ')' : '') . '</div>';
+        }
+        $ps = $photo !== '' ? ' style="background:linear-gradient(180deg,rgba(0,0,0,.15),rgba(0,0,0,.6)),url(' . $photo . ') center/cover;color:#fff;border:0;text-shadow:0 1px 3px rgba(0,0,0,.6)"' : '';
+        $html .= '<div class="card' . ($photo !== '' ? ' photo' : '') . '"' . $ps . '><div style="display:flex;align-items:center;gap:10px">' . $this->Icon($code, (bool) $c['isDay'], 64)
+            . '<div style="flex:1;min-width:0"><div style="font-size:40px;font-weight:700;line-height:1">' . $this->Fmt($c['temp'], 1) . '°</div>'
+            . '<div class="mut" style="font-size:12px;margin-top:3px">' . htmlspecialchars($this->CodeText($code)) . ($c['feels'] !== null ? ' · gefühlt ' . $this->Fmt($c['feels'], 0) . '°' : '') . '</div></div>'
+            . '<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;text-align:right;white-space:nowrap"><span>↑ <b>' . $this->Fmt($mx, 0) . '°</b> ↓ <b>' . $this->Fmt($mn, 0) . '°</b></span>'
+            . '<span class="mut">' . $this->Fmt($c['wind'], 0) . ' km/h ' . ($c['dir'] !== null ? $this->DirText((float) $c['dir']) : '') . '</span><span class="mut">' . $this->Fmt($c['rainDay'], 1) . ' mm</span></div></div>';
+        if ($this->Feat('F_Nowcast') && isset($v['nowcast']['text']) && $v['radar']) {
+            $html .= '<div style="font-size:12px;font-weight:600;color:#5fb0ff">☂ ' . htmlspecialchars($v['nowcast']['text']) . '</div>';
+        }
+        $html .= '</div><div class="md">';
+        foreach (array_slice($v['days'], 0, 4) as $i => $d) {
+            $ts = strtotime($d['date']);
+            $html .= '<div class="day"><b style="font-size:12px">' . ($i == 0 ? 'Heute' : $this->WeekdayDe($ts)) . '</b>' . $this->Icon((int) $d['code'], true, 34)
+                . '<b style="font-size:13px">' . $this->Fmt($d['tmax'], 0) . '° <span class="mut" style="font-weight:500">' . $this->Fmt($d['tmin'], 0) . '°</span></b>'
+                . '<span style="font-size:10px;color:#5fb0ff">' . ($d['prob'] !== null ? (int) $d['prob'] . ' %' : $this->Fmt($d['rain'], 1) . ' mm') . '</span></div>';
+        }
+        $html .= '</div></div>';
+        return $html;
     }
 
     private function RadarTimeline(array $series): string

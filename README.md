@@ -34,6 +34,12 @@ Wetter Pro führt die Daten deiner eigenen Wetterstation mit Profi-Wetterdaten f
   * Schneehöhe und geschätzte Schneelast, Spätfrostwarnung
   * Heizgradtage (VDI 3807) und Heizempfehlung für die Gasheizung
   * Statistik: Regen pro Tag, Woche, Monat und Jahr, Monatsgrafik, Jahresrekorde
+* **Darstellung & Qualität (ab v1.6)**, jede Funktion einzeln per Schalter (Formular, Abschnitt 6):
+  * Stundenprognose als Grafik für 24, 48 oder 72 Stunden: Temperaturkurve, Regenbalken (Deckkraft = Regenwahrscheinlichkeit), Wind und Böen, Nachtbereiche schattiert
+  * Animiertes Regenradar: Schleife der letzten 2 Stunden alle 10 min plus 1 Stunde Prognose (gelb markiert). Die Animation läuft per CSS ohne Skript, also auch in der HTML-Box.
+  * Mini-Kachel für Handy oder Wand-Tablet: Variable „Wetter kompakt (HTML)“. Für die Kachel-Visualisierung wählst du im Formular, ob die große oder die Mini-Kachel gezeigt wird.
+  * Vorhersagegüte: Jeden Tag wird die Prognose vom Vortag (Höchst-, Tiefstwert, Regen ja/nein) mit deiner Station verglichen. Angezeigt werden der mittlere Fehler, die Regen-Trefferquote, eine Tendenz (zu warm oder zu kalt) und die Abweichung Station gegen Modell im Moment. Die Auswertung beginnt am Tag nach der Installation.
+  * Ausfallwarnung: Sendet die Station länger als „Daten veraltet nach“ nichts, erscheint ein roter Hinweis in der Kachel, die Variable „Wetterstation erreichbar“ wird false und das Ereignis-Skript bekommt `STATION_OFFLINE`.
 * **Hausautomation:** Bool-Variablen für folgende Funktionen.
   * Sturmschutz
   * Beschattung je Fassade (Sonnenstand und Strahlung)
@@ -86,6 +92,7 @@ Ist ein Skript eingetragen, wird es bei diesen Ereignissen aufgerufen. Es erhäl
 * `DWD_WARNUNG` mit `LEVEL`, `EVENT`, `HEADLINE` und `TEXT`
 * `AUTOMATION` mit `TRIGGER` (Storm, Frost, Ice, RainWarn) und `TEXT`, jeweils beim Einschalten
 * `SPAETFROST` mit `TEXT`
+* `STATION_OFFLINE` und `STATION_ONLINE` mit `TEXT` und `LAST` (Zeitstempel der letzten Daten)
 
 Beispiel:
 

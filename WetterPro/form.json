@@ -1399,7 +1399,100 @@
     },
     {
       "type": "ExpansionPanel",
-      "caption": "6 · DWD Unwetterwarnungen",
+      "caption": "6 · Darstellung & Qualität",
+      "expanded": false,
+      "items": [
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "F_HourlyChart",
+              "caption": "Stundenprognose als Grafik (Temperatur, Regen, Wind)"
+            },
+            {
+              "type": "Select",
+              "name": "ChartHours",
+              "caption": "Zeitraum",
+              "options": [
+                {
+                  "caption": "24 Stunden",
+                  "value": 24
+                },
+                {
+                  "caption": "48 Stunden",
+                  "value": 48
+                },
+                {
+                  "caption": "72 Stunden",
+                  "value": 72
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "CheckBox",
+          "name": "F_RadarLoop",
+          "caption": "Regenradar animiert (letzte 2 h + 1 h Prognose, braucht „Regenradar“)"
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "F_MiniTile",
+              "caption": "Kompakte Mini-Kachel (Variable „Wetter kompakt“ für Handy / Wand-Tablet)"
+            },
+            {
+              "type": "Select",
+              "name": "TileLayout",
+              "caption": "Kachel-Visualisierung zeigt",
+              "options": [
+                {
+                  "caption": "Große Kachel",
+                  "value": "full"
+                },
+                {
+                  "caption": "Mini-Kachel",
+                  "value": "mini"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "F_Accuracy",
+              "caption": "Vorhersagegüte gegen eigene Station"
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "AccuracyDays",
+              "caption": "Auswertungszeitraum",
+              "suffix": "Tage",
+              "minimum": 7,
+              "maximum": 365
+            }
+          ]
+        },
+        {
+          "type": "CheckBox",
+          "name": "F_StationWatch",
+          "caption": "Ausfallwarnung, wenn die eigene Station keine Daten mehr sendet (Grenze: „Daten veraltet nach“ unter 3)"
+        },
+        {
+          "type": "Label",
+          "caption": "Ausfall und Wiederkehr der Station lösen das Ereignis-Skript aus (EVENT = STATION_OFFLINE / STATION_ONLINE) und erscheinen im Meldungs-Log."
+        }
+      ]
+    },
+    {
+      "type": "ExpansionPanel",
+      "caption": "7 · DWD Unwetterwarnungen",
       "expanded": false,
       "items": [
         {
@@ -1464,7 +1557,7 @@
     },
     {
       "type": "ExpansionPanel",
-      "caption": "7 · Zusatzfunktionen (Schalter)",
+      "caption": "8 · Zusatzfunktionen (Schalter)",
       "expanded": false,
       "items": [
         {
@@ -1795,7 +1888,7 @@
     },
     {
       "type": "ExpansionPanel",
-      "caption": "8 · Hausautomation (Auslöser-Variablen)",
+      "caption": "9 · Hausautomation (Auslöser-Variablen)",
       "expanded": false,
       "items": [
         {
@@ -1971,7 +2064,7 @@
     },
     {
       "type": "ExpansionPanel",
-      "caption": "9 · Aktualisierung & Archiv",
+      "caption": "10 · Aktualisierung & Archiv",
       "expanded": false,
       "items": [
         {
