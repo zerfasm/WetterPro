@@ -32,7 +32,7 @@ class WetterPro extends IPSModule
         'F_Climate' => true, 'F_Bio' => true, 'F_Migraine' => true, 'F_HeatCold' => true, 'F_Garden' => true, 'F_Snow' => true,
         'F_LateFrost' => true, 'F_Heating' => true, 'F_Statistics' => true,
         // v1.6 Darstellung & Qualität
-        'F_HourlyChart' => true, 'F_RadarLoop' => true, 'F_MiniTile' => true, 'F_Accuracy' => true, 'F_StationWatch' => true,
+        'F_HourlyChart' => true, 'F_RadarLoop' => true, 'F_MiniTile' => true, 'F_Accuracy' => true, 'F_StationWatch' => true, 'F_HourlyTable' => true,
     ];
     private const POLLEN = ['Hasel', 'Erle', 'Esche', 'Birke', 'Graeser', 'Roggen', 'Beifuss', 'Ambrosia'];
     private const POLLEN_NAMES = ['Hasel' => 'Hasel', 'Erle' => 'Erle', 'Esche' => 'Esche', 'Birke' => 'Birke', 'Graeser' => 'Gräser', 'Roggen' => 'Roggen', 'Beifuss' => 'Beifuß', 'Ambrosia' => 'Ambrosia'];
@@ -129,6 +129,7 @@ class WetterPro extends IPSModule
         $this->RegisterPropertyInteger('ChartHours', 48);
         $this->RegisterPropertyString('TileLayout', 'full');
         $this->RegisterPropertyInteger('AccuracyDays', 30);
+        $this->RegisterPropertyInteger('HourStep', 1);
 
         $this->RegisterAttributeString('Climate', '');
         $this->RegisterAttributeInteger('ClimateTry', 0);
@@ -138,6 +139,7 @@ class WetterPro extends IPSModule
         $this->RegisterAttributeString('AlertIds', '[]');
         $this->RegisterAttributeString('Edges', '{}');
         $this->RegisterAttributeInteger('DisplayDays', 0);
+        $this->RegisterAttributeString('HourDay', '');
         $this->RegisterAttributeString('LastTheme', '');
         $this->RegisterAttributeString('NetatmoToken', '{}');
         $this->RegisterAttributeString('FcLog', '{}');
@@ -210,6 +212,11 @@ class WetterPro extends IPSModule
                 break;
             case 'Design':
                 $this->SetValue('Design', max(0, min(2, (int) $Value)));
+                $this->Refresh(false);
+                break;
+            case 'HourDay':
+                // Tag für die Stundentabelle: 0 = heute, 1 = morgen …
+                $this->WriteAttributeString('HourDay', date('Y-m-d', strtotime('today +' . max(0, min(15, (int) $Value)) . ' days')));
                 $this->Refresh(false);
                 break;
             case 'Update':
@@ -379,7 +386,7 @@ class WetterPro extends IPSModule
         // Bedienknöpfe der HTML-Box (WebFront / Kachel ohne HTML-SDK)
         if (isset($p['wpro_action'])) {
             $action = (string) $p['wpro_action'];
-            if (in_array($action, ['Design', 'DisplayDays']) && isset($p['value']) && is_numeric($p['value'])) {
+            if (in_array($action, ['Design', 'DisplayDays', 'HourDay']) && isset($p['value']) && is_numeric($p['value'])) {
                 $this->RequestAction($action, (int) $p['value']);
                 echo 'OK';
             } else {
@@ -1563,6 +1570,7 @@ class WetterPro extends IPSModule
         $v['watch'] = $this->StationWatch($station);
         $v['acc'] = $this->Accuracy($om, $c, $days, $v['stats'], $fromStation);
         $v['chart'] = $this->ChartData($om);
+        $v['hours'] = $this->HoursByDay($om);
 
         $this->WriteVariables($v);
         $this->Render($v);
@@ -1667,7 +1675,7 @@ class WetterPro extends IPSModule
         if ($i0 === null) {
             return [];
         }
-        $hours = max(12, min(72, $this->ReadPropertyInteger('ChartHours')));
+        $hours = max(12, min(168, $this->ReadPropertyInteger('ChartHours')));
         $h = $om['hourly'];
         $ll = $this->GetLatLon() ?? [50.0, 10.0];
         $sun = [];
@@ -3190,7 +3198,8 @@ class WetterPro extends IPSModule
             . '.wp .mut{color:var(--wp-mut)}.wp .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}'
             . '.wp .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px}.wp .kv b{display:block;font-size:19px;font-weight:600}'
             . '.wp .fc{display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:8px}'
-            . '.wp .day{background:var(--wp-card2);border-radius:10px;padding:10px 6px;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center}'
+            . '.wp .day{background:var(--wp-card2);border-radius:10px;padding:10px 6px;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;border:2px solid transparent}'
+            . '.wp .day.tap{cursor:pointer}.wp .day.tap:hover{border-color:var(--wp-line)}.wp .day.sel{border-color:#2f7fd8}'
             . '.wp button{border:1px solid var(--wp-line);background:var(--wp-card);color:var(--wp-text);border-radius:999px;padding:6px 12px;font-family:inherit;font-weight:600;font-size:12px;cursor:pointer;min-height:32px}'
             . '.wp button.on{background:#2f7fd8;border-color:#2f7fd8;color:#fff}.wp .bar{height:7px;background:var(--wp-line);border-radius:6px;overflow:hidden}.wp .bar i{display:block;height:7px;border-radius:6px}.wp .photo .mut,.wp .photo .src,.wp .photo b[style*=color],.wp .photo div[style*=color]{color:#f1f5f9!important}.wp .photo .src{background:rgba(0,0,0,.35)}'
             . ($dark ? '' : '.wp img.wpi{filter:drop-shadow(0 0 1px rgba(29,39,51,.55)) drop-shadow(0 1px 2px rgba(29,39,51,.25))}') . '</style>';
@@ -3292,15 +3301,22 @@ class WetterPro extends IPSModule
             }
         }
         $html .= '<div class="card"><div class="hd"><span class="lbl">Vorhersage · ' . $n . ' Tage · ' . htmlspecialchars($this->ProviderName($v['provider'])) . '</span><div style="display:flex;gap:4px">' . $btn . '</div></div><div class="fc">';
+        $hDay = $this->SelectedHourDay($v['hours']);
         foreach (array_slice($v['days'], 0, $n) as $i => $d) {
             $ts = strtotime($d['date']);
-            $html .= '<div class="day"><b style="font-size:13px">' . ($i == 0 ? 'Heute' : $this->WeekdayDe($ts)) . '</b><span class="mut" style="font-size:11px">' . date('d.m.', $ts) . '</span>'
+            $click = $this->Feat('F_HourlyTable') && isset($v['hours'][$d['date']]);
+            $sel = $click && $d['date'] == $hDay;
+            $off = (int) round((strtotime($d['date']) - strtotime('today')) / 86400);
+            $html .= '<div class="day' . ($click ? ' tap' : '') . ($sel ? ' sel' : '') . '"' . ($click ? ' role="button" title="Stunden anzeigen" onclick="' . $this->ClickJs('HourDay', $off) . '"' : '') . '><b style="font-size:13px">' . ($i == 0 ? 'Heute' : $this->WeekdayDe($ts)) . '</b><span class="mut" style="font-size:11px">' . date('d.m.', $ts) . '</span>'
                 . $this->Icon((int) $d['code'], true, 44)
                 . '<b style="font-size:14px">' . $this->Fmt($d['tmax'], 0) . '° <span class="mut" style="font-weight:500">' . $this->Fmt($d['tmin'], 0) . '°</span></b>'
                 . '<span style="font-size:11px;color:#5fb0ff">' . ($d['prob'] !== null ? (int) $d['prob'] . ' % · ' : '') . $this->Fmt($d['rain'], 1) . ' mm</span>'
                 . '<span class="mut" style="font-size:11px">' . $this->Fmt($d['gust'], 0) . ' km/h</span></div>';
         }
         $html .= '</div></div>';
+        if ($this->Feat('F_HourlyTable') && $hDay !== '') {
+            $html .= $this->HourlyTable($v['hours'][$hDay], $hDay);
+        }
         if ($this->Feat('F_HourlyChart') && count($v['chart']) > 2) {
             $html .= $this->HourlyChart($v['chart']);
         }
@@ -3496,6 +3512,82 @@ class WetterPro extends IPSModule
         return intdiv($min, 1440) . ' Tagen';
     }
 
+    /** Stundenwerte je Datum aus Open-Meteo (für die Stundentabelle) */
+    private function HoursByDay(?array $om): array
+    {
+        if (!$this->Feat('F_HourlyTable') || !isset($om['hourly']['time'])) {
+            return [];
+        }
+        $h = $om['hourly'];
+        $ll = $this->GetLatLon() ?? [50.0, 10.0];
+        $now = strtotime(date('Y-m-d H:00'));
+        $out = [];
+        $sun = [];
+        foreach ($h['time'] as $i => $t) {
+            $ts = strtotime($t);
+            if ($ts < $now) {
+                continue;
+            }
+            $dk = date('Y-m-d', $ts);
+            if (!isset($sun[$dk])) {
+                $si = date_sun_info(strtotime($dk . ' 12:00'), $ll[0], $ll[1]);
+                $sun[$dk] = [is_int($si['sunrise']) ? $si['sunrise'] : 0, is_int($si['sunset']) ? $si['sunset'] : 0];
+            }
+            $out[$dk][] = [
+                'ts' => $ts, 'code' => (int) ($h['weather_code'][$i] ?? 3), 'day' => $ts + 1800 >= $sun[$dk][0] && $ts + 1800 <= $sun[$dk][1],
+                't' => $h['temperature_2m'][$i] ?? null, 'f' => $h['apparent_temperature'][$i] ?? null,
+                'r' => (float) ($h['precipitation'][$i] ?? 0), 'p' => $h['precipitation_probability'][$i] ?? null,
+                'w' => $h['wind_speed_10m'][$i] ?? null, 'g' => $h['wind_gusts_10m'][$i] ?? null, 'uv' => $h['uv_index'][$i] ?? null,
+            ];
+        }
+        return $out;
+    }
+
+    private function SelectedHourDay(array $hours): string
+    {
+        if (count($hours) == 0) {
+            return '';
+        }
+        $d = $this->ReadAttributeString('HourDay');
+        return isset($hours[$d]) ? $d : (string) array_key_first($hours);
+    }
+
+    /** Stundentabelle mit Wetterbildern für einen Tag; gleiche Bilder werden nur einmal eingebettet */
+    private function HourlyTable(array $hrs, string $date): string
+    {
+        $stepH = max(1, min(3, $this->ReadPropertyInteger('HourStep')));
+        $ts0 = strtotime($date);
+        $title = $date == date('Y-m-d') ? 'Heute' : ($date == date('Y-m-d', strtotime('tomorrow')) ? 'Morgen' : $this->WeekdayDe($ts0) . ' ' . date('d.m.', $ts0));
+        $css = '';
+        $known = [];
+        $cells = '';
+        foreach ($hrs as $i => $h) {
+            if ((int) date('G', $h['ts']) % $stepH != 0 && $i != 0) {
+                continue;
+            }
+            $img = $this->Icon($h['code'], $h['day'], 40);
+            if (preg_match('/<img[^>]*src="([^"]+)"/', $img, $m)) {
+                $key = 'k' . substr(md5($m[1]), 0, 8);
+                if (!isset($known[$key])) {
+                    $known[$key] = true;
+                    $css .= '.wp .wh.' . $key . '{background-image:url(' . $m[1] . ')}';
+                }
+                $img = '<i class="wh ' . $key . '" role="img" aria-label="' . htmlspecialchars($this->CodeText($h['code'])) . '"></i>';
+            }
+            $rain = $h['r'] >= 0.05 ? $this->Fmt($h['r'], 1) . ' mm' : '–';
+            $cells .= '<div class="hc' . ($h['day'] ? '' : ' nt') . '" title="' . htmlspecialchars($this->CodeText($h['code'])) . ($h['f'] !== null ? ' · gefühlt ' . $this->Fmt($h['f'], 0) . '°' : '') . '">'
+                . '<span class="mut" style="font-size:11px;font-weight:600">' . ($i == 0 && $date == date('Y-m-d') ? 'Jetzt' : date('H', $h['ts']) . ' Uhr') . '</span>' . $img
+                . '<b style="font-size:15px">' . $this->Fmt($h['t'], 0) . '°</b>'
+                . '<span style="font-size:11px;color:#5fb0ff">' . ($h['p'] !== null ? (int) $h['p'] . ' %' : '') . '</span>'
+                . '<span style="font-size:10px;color:#5fb0ff">' . $rain . '</span>'
+                . '<span class="mut" style="font-size:10px">' . $this->Fmt($h['w'], 0) . '/' . $this->Fmt($h['g'], 0) . '</span></div>';
+        }
+        return '<style>.wp .hs{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}.wp .hc{flex:0 0 64px;background:var(--wp-card2);border-radius:10px;padding:8px 4px;display:flex;flex-direction:column;align-items:center;gap:3px;text-align:center}'
+            . '.wp .hc.nt{background:linear-gradient(180deg,rgba(47,127,216,.10),transparent),var(--wp-card2)}.wp .wh{display:block;width:44px;height:44px;background:center/contain no-repeat}' . $css . '</style>'
+            . '<div class="card"><div class="hd"><span class="lbl">Stunden · ' . $title . '</span><span class="mut" style="font-size:11px">Tag oben antippen zum Wechseln · Wind/Böen km/h</span></div>'
+            . '<div class="hs">' . $cells . '</div></div>';
+    }
+
     /** 48-h-Meteogramm: Temperatur (Linie), Niederschlag (Balken), Wind und Böen (Linien) */
     private function HourlyChart(array $pts): string
     {
@@ -3561,7 +3653,7 @@ class WetterPro extends IPSModule
                 $lbl = $i == 0 ? 'Heute' : (date('Y-m-d', $p['ts']) == date('Y-m-d', strtotime('tomorrow')) ? 'Morgen' : $this->WeekdayDe($p['ts']) . ' ' . date('d.m.', $p['ts']));
                 $svg .= '<text x="' . ($x($i) + 4) . '" y="16" class="dn">' . $lbl . '</text>';
             }
-            if ($hr % 3 == 0) {
+            if ($hr % ($n > 121 ? 12 : ($n > 73 ? 6 : 3)) == 0) {
                 $svg .= '<text x="' . $x($i) . '" y="268" text-anchor="middle">' . sprintf('%02d', $hr) . '</text>';
             }
         }
@@ -3615,23 +3707,44 @@ class WetterPro extends IPSModule
                 $iMin = $i;
             }
         }
+        $marks = [];
+        if ($n > 73) {
+            $dayExt = [];
+            foreach ($pts as $i => $p) {
+                if ($p['t'] === null) {
+                    continue;
+                }
+                $dk = date('Y-m-d', $p['ts']);
+                if (!isset($dayExt[$dk][0]) || $p['t'] > $pts[$dayExt[$dk][0]]['t']) {
+                    $dayExt[$dk][0] = $i;
+                }
+                if (!isset($dayExt[$dk][1]) || $p['t'] < $pts[$dayExt[$dk][1]]['t']) {
+                    $dayExt[$dk][1] = $i;
+                }
+            }
+            foreach ($dayExt as $de) {
+                $marks[$de[0]] = true;
+                $marks[$de[1]] = 'min';
+            }
+        }
         foreach ($pts as $i => $p) {
             if ($p['t'] === null) {
                 continue;
             }
             $hr = (int) date('G', $p['ts']);
             $ext = $i === $iMax || $i === $iMin;
-            if ($ext || ($hr % 6 == 0 && abs($i - $iMax) > 2 && abs($i - $iMin) > 2)) {
+            $show = $n > 73 ? (isset($marks[$i]) && $i > 1 && $i < $n - 2) : ($hr % 6 == 0 && abs($i - $iMax) > 2 && abs($i - $iMin) > 2);
+            if ($ext || $show) {
                 $y = $yT((float) $p['t']);
                 $svg .= '<circle cx="' . $x($i) . '" cy="' . $y . '" r="' . ($ext ? 3.5 : 2.5) . '" fill="#ff9b6b"/>'
-                    . '<text x="' . $x($i) . '" y="' . ($i === $iMin ? $y + 15 : $y - 7) . '" text-anchor="middle" class="' . ($ext ? 'tv' : 'tv2') . '">' . $this->Fmt($p['t'], $ext ? 1 : 0) . '°</text>';
+                    . '<text x="' . $x($i) . '" y="' . (($i === $iMin || ($marks[$i] ?? null) === 'min') ? $y + 15 : $y - 7) . '" text-anchor="middle" class="' . ($ext ? 'tv' : 'tv2') . '">' . $this->Fmt($p['t'], $ext ? 1 : 0) . '°</text>';
             }
         }
         $sumR = array_sum(array_column($pts, 'r'));
         $legend = '<span style="display:flex;gap:10px;flex-wrap:wrap;font-size:11px" class="mut"><span><i style="display:inline-block;width:12px;height:3px;background:#ff9b6b;vertical-align:middle;border-radius:2px"></i> Temperatur</span>'
             . '<span><i style="display:inline-block;width:8px;height:10px;background:#3b8ee8;vertical-align:middle;border-radius:2px"></i> Regen (' . $this->Fmt($sumR, 1) . ' mm)</span>'
             . '<span><i style="display:inline-block;width:12px;height:3px;background:#2bb3a3;vertical-align:middle"></i> Wind</span><span><i style="display:inline-block;width:12px;border-top:2px dashed #9fb0c2;vertical-align:middle"></i> Böen</span></span>';
-        return '<div class="card"><div class="hd"><span class="lbl">Stundenprognose · ' . ($n - 1) . ' h</span>' . $legend . '<span class="src">Open-Meteo</span></div>'
+        return '<div class="card"><div class="hd"><span class="lbl">Stundenprognose · ' . (($n - 1) % 24 == 0 && $n > 49 ? (($n - 1) / 24) . ' Tage' : ($n - 1) . ' h') . '</span>' . $legend . '<span class="src">Open-Meteo</span></div>'
             . '<style>.wp .cx text{fill:var(--wp-mut);font-size:11px;font-family:inherit}.wp .cx .gl{stroke:var(--wp-line);stroke-width:1}.wp .cx .dl{stroke:var(--wp-mut);stroke-width:1;opacity:.45}'
             . '.wp .cx .nt{fill:var(--wp-text);opacity:.045}.wp .cx .dn{fill:var(--wp-text);font-weight:600;font-size:12px}.wp .cx .tv{fill:var(--wp-text);font-weight:700;font-size:12px}.wp .cx .tv2{fill:var(--wp-text);font-size:11px}.wp .cx .rv{fill:#5fb0ff;font-size:10px}</style>'
             . '<svg class="cx" viewBox="0 0 ' . $W . ' 274" style="width:100%;height:auto;display:block" role="img" aria-label="Stundenprognose">' . $svg . '</svg></div>';

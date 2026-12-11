@@ -1424,8 +1424,45 @@
                   "value": 48
                 },
                 {
-                  "caption": "72 Stunden",
+                  "caption": "3 Tage",
                   "value": 72
+                },
+                {
+                  "caption": "5 Tage",
+                  "value": 120
+                },
+                {
+                  "caption": "7 Tage",
+                  "value": 168
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "F_HourlyTable",
+              "caption": "Stundentabelle mit Wetterbildern (Tag in der Vorhersage antippen)"
+            },
+            {
+              "type": "Select",
+              "name": "HourStep",
+              "caption": "Raster",
+              "options": [
+                {
+                  "caption": "jede Stunde",
+                  "value": 1
+                },
+                {
+                  "caption": "alle 2 Stunden",
+                  "value": 2
+                },
+                {
+                  "caption": "alle 3 Stunden",
+                  "value": 3
                 }
               ]
             }
