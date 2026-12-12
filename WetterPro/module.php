@@ -441,7 +441,13 @@ class WetterPro extends IPSModule
             $out[] = 'OpenWeatherMap: ' . ($this->HttpGetJson('https://api.openweathermap.org/data/3.0/onecall?lat=' . $lat . '&lon=' . $lon . '&exclude=minutely,hourly,daily&appid=' . urlencode($this->ReadPropertyString('OWMKey'))) !== null ? 'OK' : 'FEHLER');
         }
         $st = $this->ReadStation();
-        $out[] = 'Eigene Station: ' . ($st['temp'] !== null ? 'OK (' . $this->Fmt($st['temp'], 1) . ' °C)' : 'keine aktuellen Daten');
+        if (!$this->StationActive()) {
+            $out[] = 'Eigene Station: keine eingerichtet (' . ($this->ReadPropertyString('StationMode') == 'wu' ? 'API-Key oder Station-ID fehlt' : 'keine Variable zugeordnet') . ') – Werte kommen aus DWD/Modell';
+        } else {
+            $age = $st['ts'] > 0 ? intdiv(time() - (int) $st['ts'], 60) : -1;
+            $out[] = 'Eigene Station: ' . ($st['temp'] !== null && empty($st['stale']) ? 'OK (' . $this->Fmt($st['temp'], 1) . ' °C, vor ' . max(0, $age) . ' min)'
+                : ($st['temp'] === null ? 'keine Temperatur (Variable zuordnen bzw. Station prüfen)' : 'veraltet, letzter Wert vor ' . $age . ' min (Grenze ' . $this->ReadPropertyInteger('StaleMinutes') . ' min)'));
+        }
         return implode("\n", $out);
     }
 
@@ -1376,6 +1382,29 @@ class WetterPro extends IPSModule
         return is_numeric($v) ? (float) $v : null;
     }
 
+    private const STATION_VARS = ['Temperature', 'Humidity', 'Pressure', 'WindSpeed', 'WindGust', 'WindDir', 'RainRate', 'RainDay', 'Radiation', 'UV'];
+
+    /** Ist überhaupt eine eigene Station eingerichtet? Ohne Zuordnung bzw. ohne Zugangsdaten keine Ausfallmeldung */
+    private function StationActive(): bool
+    {
+        switch ($this->ReadPropertyString('StationMode')) {
+            case 'none':
+                return false;
+            case 'variables':
+                foreach (self::STATION_VARS as $sv) {
+                    $vid = $this->ReadPropertyInteger('Var_' . $sv);
+                    if ($vid > 1 && IPS_VariableExists($vid)) {
+                        return true;
+                    }
+                }
+                return false;
+            case 'wu':
+                return trim($this->ReadPropertyString('WUKey')) !== '' && trim($this->ReadPropertyString('WUStationID')) !== '';
+            default:
+                return true;
+        }
+    }
+
     private function ReadStation(): array
     {
         $empty = ['ts' => 0, 'temp' => null, 'hum' => null, 'press' => null, 'wind' => null, 'gust' => null, 'dir' => null, 'rainRate' => null,
@@ -1398,8 +1427,14 @@ class WetterPro extends IPSModule
             $d['uv'] = $this->VarValue('Var_UV');
             $d['lDist'] = $this->VarValue('Var_LightningDist');
             $d['lCount'] = $this->VarValue('Var_LightningCount');
-            $tid = $this->ReadPropertyInteger('Var_Temperature');
-            $d['ts'] = ($tid > 1 && IPS_VariableExists($tid)) ? IPS_GetVariable($tid)['VariableUpdated'] : 0;
+            // letzte Aktualisierung irgendeiner zugeordneten Außen-Variable (manche Stationen schreiben nur bei Änderung)
+            $d['ts'] = 0;
+            foreach (self::STATION_VARS as $sv) {
+                $vid = $this->ReadPropertyInteger('Var_' . $sv);
+                if ($vid > 1 && IPS_VariableExists($vid)) {
+                    $d['ts'] = max($d['ts'], IPS_GetVariable($vid)['VariableUpdated']);
+                }
+            }
             if ($d['press'] !== null && $this->ReadPropertyBoolean('PressureIsAbsolute')) {
                 $d['press'] = $this->ReducePressure($d['press'], $d['temp'] ?? 10.0);
             }
@@ -1419,7 +1454,7 @@ class WetterPro extends IPSModule
         if ($d['inHum'] === null) {
             $d['inHum'] = $this->VarValue('Var_IndoorHumidity');
         }
-        if ($mode != 'none' && $d['ts'] > 0 && time() - $d['ts'] > $this->ReadPropertyInteger('StaleMinutes') * 60) {
+        if ($this->StationActive() && $d['ts'] > 0 && time() - $d['ts'] > $this->ReadPropertyInteger('StaleMinutes') * 60) {
             $d['stale'] = true;
         }
         return $d;
@@ -1586,7 +1621,7 @@ class WetterPro extends IPSModule
         }
         $src['netatmo_public'] = $np;
         $modelTemp = $src['model']['temp'] ?? null;
-        if ($this->ReadPropertyString('StationMode') != 'none' && ($station['temp'] === null || !empty($station['stale']))) {
+        if ($this->StationActive() && ($station['temp'] === null || !empty($station['stale']))) {
             if ($this->GetStatus() == 102) {
                 $this->SetStatus(203);
             }
@@ -1654,7 +1689,7 @@ class WetterPro extends IPSModule
     {
         $mode = $this->ReadPropertyString('StationMode');
         $w = ['active' => false, 'online' => true, 'last' => (int) $station['ts'], 'minutes' => 0];
-        if (!$this->Feat('F_StationWatch') || $mode == 'none') {
+        if (!$this->Feat('F_StationWatch') || !$this->StationActive()) {
             return $w;
         }
         $w['active'] = true;
@@ -1696,7 +1731,7 @@ class WetterPro extends IPSModule
         }
         // abgeschlossenen Tag auswerten
         $cl = $stats['closed'] ?? null;
-        if ($cl !== null && isset($log[$cl['date']]) && $this->ReadPropertyString('StationMode') != 'none') {
+        if ($cl !== null && isset($log[$cl['date']]) && $this->StationActive()) {
             $f = $log[$cl['date']];
             $acc[] = [$cl['date'], $f['tmax'], round($cl['tmax'], 1), $f['tmin'], round($cl['tmin'], 1), $f['rain'], round($cl['rain'], 1)];
         }
@@ -2481,7 +2516,7 @@ class WetterPro extends IPSModule
         };
         $add('Tile', 'Wetter (HTML)', 3, '~HTMLBox');
         $add('TileMini', 'Wetter kompakt (HTML)', 3, '~HTMLBox', $this->Feat('F_MiniTile'));
-        $sw = $this->Feat('F_StationWatch') && $this->ReadPropertyString('StationMode') != 'none';
+        $sw = $this->Feat('F_StationWatch') && $this->StationActive();
         $add('StationOnline', 'Wetterstation erreichbar', 0, 'WPRO.Online', $sw);
         $add('StationLastSeen', 'Wetterstation letzte Daten', 1, '~UnixTimestamp', $sw);
         $ac = $this->Feat('F_Accuracy');
@@ -4903,7 +4938,7 @@ class WetterPro extends IPSModule
     private function AccuracyCard(array $a, string $provider): string
     {
         $html = '<div class="card"><div class="hd"><span class="lbl">Vorhersagegüte</span><span class="src">' . htmlspecialchars($this->ProviderName($provider)) . ' vs. Station</span></div>';
-        if ($this->ReadPropertyString('StationMode') == 'none') {
+        if (!$this->StationActive()) {
             return $html . '<span class="mut" style="font-size:12px">Braucht eine eigene Wetterstation.</span></div>';
         }
         if ($a['now'] !== null) {
