@@ -275,6 +275,85 @@
           "caption": "Luftdruck aus dem Absolutdruck der Station und der Standorthöhe berechnen (nur nötig, wenn der Relativdruck der Konsole falsch eingestellt ist)"
         },
         {
+          "type": "Label",
+          "caption": "Zusätzliche Variablen aus der eigenen Station (werden im Archiv geloggt, wenn unter 10 „Archiv“ an ist). Taupunkt, Hitzeindex und Beleuchtungsstärke werden berechnet, wenn die Station sie nicht sendet:"
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "St_PressAbs",
+              "caption": "Luftdruck absolut"
+            },
+            {
+              "type": "CheckBox",
+              "name": "St_InTemp",
+              "caption": "Innentemperatur"
+            },
+            {
+              "type": "CheckBox",
+              "name": "St_InHum",
+              "caption": "Luftfeuchte innen"
+            },
+            {
+              "type": "CheckBox",
+              "name": "St_Feels",
+              "caption": "Gefühlte Temperatur"
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "St_DewPoint",
+              "caption": "Taupunkt"
+            },
+            {
+              "type": "CheckBox",
+              "name": "St_HeatIndex",
+              "caption": "Hitzeindex"
+            },
+            {
+              "type": "CheckBox",
+              "name": "St_GustMax",
+              "caption": "Max. Böe heute"
+            },
+            {
+              "type": "CheckBox",
+              "name": "St_Lux",
+              "caption": "Beleuchtungsstärke"
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "St_RainWeek",
+              "caption": "Niederschlag Woche"
+            },
+            {
+              "type": "CheckBox",
+              "name": "St_RainMonth",
+              "caption": "Niederschlag Monat"
+            },
+            {
+              "type": "CheckBox",
+              "name": "St_RainYear",
+              "caption": "Niederschlag Jahr"
+            },
+            {
+              "type": "CheckBox",
+              "name": "St_RainTotal",
+              "caption": "Gesamtregenmenge"
+            }
+          ]
+        },
+        {
           "type": "RowLayout",
           "items": [
             {

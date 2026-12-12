@@ -75,6 +75,21 @@ class WetterPro extends IPSModule
         'unknown' => ['unbekannte Felder (mit Rohnamen)', true], 'types' => ['Spalte „Typ“ (Float / Integer / String) anzeigen', true]];
     /** Felder, die nie angezeigt werden (Zugangsdaten) */
     private const SV_SECRET = ['id', 'password', 'passkey', 'key', 'wpro_action', 'value'];
+    /** Zusätzliche Variablen aus der eigenen Station: Ident => [Name, Profil, Wert-ID aus SV_FIELDS, Standard an] */
+    private const ST_VARS = [
+        'St_PressAbs'  => ['Luftdruck absolut (Station)', 'WPRO.Pressure', 'pressAbs', true],
+        'St_InTemp'    => ['Innentemperatur (Station)', 'WPRO.Temperature', 'inTemp', true],
+        'St_InHum'     => ['Luftfeuchte innen (Station)', 'WPRO.Humidity', 'inHum', true],
+        'St_Feels'     => ['Gefühlte Temperatur (Station)', 'WPRO.Temperature', 'feels', true],
+        'St_DewPoint'  => ['Taupunkt (Station)', 'WPRO.Temperature', 'dew', true],
+        'St_HeatIndex' => ['Hitzeindex (Station)', 'WPRO.Temperature', 'heat', true],
+        'St_RainWeek'  => ['Niederschlag Woche (Station)', 'WPRO.Rain', 'rainWeek', true],
+        'St_RainMonth' => ['Niederschlag Monat (Station)', 'WPRO.Rain', 'rainMonth', true],
+        'St_RainYear'  => ['Niederschlag Jahr (Station)', 'WPRO.Rain', 'rainYear', true],
+        'St_RainTotal' => ['Gesamtregenmenge (Station)', 'WPRO.Rain', 'rainTotal', true],
+        'St_GustMax'   => ['Max. Böe heute (Station)', 'WPRO.Wind', 'gustMax', false],
+        'St_Lux'       => ['Beleuchtungsstärke (Station)', 'WPRO.Lux', 'lux', false],
+    ];
     private const FEATURES = [
         'F_Radar' => true, 'F_Nowcast' => true, 'F_Pollen' => true, 'F_UV' => true, 'F_AirQuality' => true, 'F_Dust' => true,
         'F_SunMoon' => true, 'F_Frost' => true, 'F_Thunder' => true, 'F_Lightning' => false, 'F_Dewpoint' => true, 'F_Trend' => true,
@@ -154,6 +169,9 @@ class WetterPro extends IPSModule
 
         foreach (self::SV_FIELDS as $k => $def) {
             $this->RegisterPropertyBoolean('SV_' . $k, $def[2]);
+        }
+        foreach (self::ST_VARS as $k => $def) {
+            $this->RegisterPropertyBoolean($k, $def[3]);
         }
         foreach (self::SV_EXTRA as $k => $def) {
             $this->RegisterPropertyBoolean('SV_' . $k, $def[1]);
@@ -2769,6 +2787,10 @@ class WetterPro extends IPSModule
         $add('DewPoint', 'Taupunkt', 2, 'WPRO.Temperature', $this->Feat('F_Dewpoint'), true);
         $add('AbsHumidity', 'Absolute Feuchte', 2, 'WPRO.AbsHumidity', $this->Feat('F_Dewpoint'));
         $add('Pressure', 'Luftdruck', 2, 'WPRO.Pressure', true, true);
+        $stOn = $this->StationActive();
+        foreach (self::ST_VARS as $k => [$nm, $prof]) {
+            $add($k, $nm, 2, $prof, $stOn && $this->ReadPropertyBoolean($k), true);
+        }
         $add('PressureTrend', 'Luftdrucktendenz 3 h', 2, 'WPRO.PressureTrend', $this->Feat('F_Trend'));
         $add('TempTrend', 'Temperaturtrend', 2, 'WPRO.TempTrend', $this->Feat('F_Trend'));
         $add('WeatherChange', 'Wetterumschwung', 3, '', $this->Feat('F_Trend'));
@@ -2936,6 +2958,15 @@ class WetterPro extends IPSModule
         $this->SetIf('AbsHumidity', $c['absHum']);
         $this->SetIf('Pressure', $c['press'] !== null ? round($c['press'], 1) : null);
         $this->SetIf('PressureTrend', $v['trend']['press3']);
+        if ($this->StationActive()) {
+            $rows = $this->StationRows()[0];
+            foreach (self::ST_VARS as $k => [$nm, $prof, $sv]) {
+                $x = $rows[$sv][2] ?? null;
+                if ($x !== null && !is_string($x)) {
+                    $this->SetIf($k, round((float) $x, $sv == 'lux' ? 0 : 1));
+                }
+            }
+        }
         $this->SetIf('TempTrend', $v['trend']['temp']);
         $this->SetIf('WeatherChange', $v['trend']['text']);
         $this->SetIf('TodayMin', $v['stats']['min']);
@@ -3095,6 +3126,7 @@ class WetterPro extends IPSModule
         $this->Profile('WPRO.RainRate', 2, '', ' mm/h', 1);
         $this->Profile('WPRO.Rain', 2, '', ' mm', 1);
         $this->Profile('WPRO.Radiation', 2, '', ' W/m²', 0);
+        $this->Profile('WPRO.Lux', 2, '', ' lx', 0);
         $this->Profile('WPRO.UV', 2, '', '', 1);
         $this->Profile('WPRO.Percent', 1, '', ' %', 0);
         $this->Profile('WPRO.Km', 2, '', ' km', 1);
@@ -4949,8 +4981,8 @@ class WetterPro extends IPSModule
         return [$k, $num ? (strpos($raw, '.') !== false ? 'Float' : 'Integer') : 'String', htmlspecialchars($raw), 'unknown'];
     }
 
-    /** Alle Werte der eigenen Station als Liste (wie die Variablenansicht in Symcon) */
-    private function StationAllCard(): string
+    /** Werte der Station aufbereitet: [rows, rohfelder, benutzte felder, ts, station] */
+    private function StationRows(): array
     {
         $st = $this->ReadStation();
         $raw = json_decode($this->ReadAttributeString('HookRaw'), true);
@@ -5005,6 +5037,13 @@ class WetterPro extends IPSModule
             $rows['lux'][2] = $num['rad'] * 126.7;
             $rows['lux'][5] = true;
         }
+        return [$rows, $f, $used, $useRaw ? (int) $raw['ts'] : (int) ($st['ts'] ?? 0), $st];
+    }
+
+    /** Alle Stationswerte als Liste (wie die Variablenansicht in Symcon) */
+    private function StationAllCard(): string
+    {
+        [$rows, $f, $used, $ts, $st] = $this->StationRows();
         $showType = $this->ReadPropertyBoolean('SV_types');
         $html = '';
         $add = function (string $label, string $type, string $val, bool $calc) use (&$html, $showType) {
@@ -5034,7 +5073,6 @@ class WetterPro extends IPSModule
                 $add(htmlspecialchars($label), $type, $val, false);
             }
         }
-        $ts = $useRaw ? (int) $raw['ts'] : (int) ($st['ts'] ?? 0);
         $age = $ts > 0 ? intdiv(time() - $ts, 60) : -1;
         $src = $age < 0 ? 'noch keine Daten' : ('Stand ' . date('H:i:s', $ts) . ($age > 0 ? ' · vor ' . $age . ' min' : ''));
         return '<div class="card full"><div class="hd"><span class="lbl">Alle Stationswerte</span><span class="src">' . $src . '</span></div>'
