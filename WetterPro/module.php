@@ -223,6 +223,10 @@ class WetterPro extends IPSModule
         $this->SetTimerInterval('WarnTimer', max(5, $this->ReadPropertyInteger('IntervalWarnings')) * 60000);
 
         if (IPS_GetKernelRunlevel() == KR_READY) {
+            // Kachel sofort mit den neuen Schaltern neu aufbauen (aus vorhandenen Daten), danach frisch abrufen
+            if ($this->GetBuffer('OM') !== '') {
+                $this->Refresh(false);
+            }
             $this->Update();
         }
     }
@@ -2445,9 +2449,15 @@ class WetterPro extends IPSModule
 
     // ------------------------------------------------------------------ Variablen
 
+    /** Schalter aus Abschnitt 8 gelten auch für die passenden DWD-Kacheln aus Abschnitt 6 */
+    private const FEAT_PARENT = ['F_DwdUV' => 'F_UV', 'F_DwdBio' => 'F_Bio', 'F_DwdFilm' => 'F_Radar', 'F_RadarLoop' => 'F_Radar'];
+
     private function Feat(string $f): bool
     {
-        return $this->ReadPropertyBoolean($f);
+        if (!$this->ReadPropertyBoolean($f)) {
+            return false;
+        }
+        return !isset(self::FEAT_PARENT[$f]) || $this->ReadPropertyBoolean(self::FEAT_PARENT[$f]);
     }
 
     private function VariableDefs(): array
@@ -3392,7 +3402,7 @@ class WetterPro extends IPSModule
         $sat = $this->Feat('F_Satellite') ? $this->SatelliteCard() : '';
         $compact = '';
         if (($style != 'dwdmap' || !$hasRadar) && ($hasRadar || $this->Feat('F_Nowcast'))) {
-            $compact = '<div class="card"><div class="hd"><span class="lbl">Regenradar</span><span class="src">DWD RADOLAN' . (isset($v['radar']['ts']) ? ' · ' . date('H:i', $v['radar']['ts']) : '') . '</span></div>';
+            $compact = '<div class="card"><div class="hd"><span class="lbl">' . ($hasRadar ? 'Regenradar' : 'Regen in den nächsten 2 Stunden') . '</span><span class="src">DWD RADOLAN' . (isset($v['radar']['ts']) ? ' · ' . date('H:i', $v['radar']['ts']) : '') . '</span></div>';
             if ($hasRadar && $v['radar']) {
                 $compact .= ($this->Feat('F_RadarLoop') && count($v['radar']['loop'] ?? []) > 1) ? $this->RadarLoopSvg($v['radar']) : $this->RadarSvg($v['radar']);
                 $compact .= $this->RadarTimeline($v['radar']['series'] ?? []);
@@ -3464,7 +3474,7 @@ class WetterPro extends IPSModule
         $cp = strlen($html);
         if ($this->Feat('F_AirQuality') || $this->Feat('F_Dust')) {
             $a = $v['air'];
-            $html .= '<div class="card"><div class="hd"><span class="lbl">Luftqualität</span><span class="src">Open-Meteo CAMS</span></div>';
+            $html .= '<div class="card"><div class="hd"><span class="lbl">' . ($this->Feat('F_AirQuality') ? 'Luftqualität' : 'Saharastaub') . '</span><span class="src">Open-Meteo CAMS</span></div>';
             if ($this->Feat('F_AirQuality')) {
                 $html .= '<div style="display:flex;align-items:baseline;gap:8px"><span style="font-size:30px;font-weight:700">' . $this->Fmt($a['aqi'], 0) . '</span><b style="font-size:13px">EAQI · ' . $a['aqiText'] . '</b></div>'
                     . '<div class="kv" style="grid-template-columns:repeat(4,minmax(0,1fr))"><div><span class="lbl">PM2.5</span><b>' . $this->Fmt($a['pm25'], 0) . '</b></div><div><span class="lbl">PM10</span><b>' . $this->Fmt($a['pm10'], 0) . '</b></div>'
@@ -4452,11 +4462,41 @@ class WetterPro extends IPSModule
     }
 
     /** Bild vom DWD mit Ersatzbild und Hinweis, falls beides nicht lädt */
-    private function DwdImg(string $url, string $alt, string $fallback, string $title, string $mark = '', bool $natural = false): string
+    /** Lage der fertigen DWD-Bilder, aus Stadtpositionen eingemessen: Prozent = Polynom in (Länge-10, Breite-50) */
+    private const IMG_CAL = [
+        'rps' => [[89.2334, 21.6766, 0.9558], [60.1826, 0.6211, -35.8244]],
+        'brd' => [[45.404, 10.3655, 0.1396, -0.0087, 0.0051, -0.24], [65.2325, 0.2097, -12.6997, -0.0639, 0.0067, -0.0508]],
+    ];
+
+    private function ImgCalPos(string $region): ?array
+    {
+        $ll = $this->GetLatLon();
+        if ($ll === null || !isset(self::IMG_CAL[$region])) {
+            return null;
+        }
+        $x = $ll[1] - 10;
+        $y = $ll[0] - 50;
+        $f = [1, $x, $y, $x * $x, $y * $y, $x * $y];
+        $r = [];
+        foreach (self::IMG_CAL[$region] as $c) {
+            $v = 0;
+            foreach ($c as $i => $k) {
+                $v += $k * $f[$i];
+            }
+            $r[] = $v;
+        }
+        return ($r[0] > 1 && $r[0] < 99 && $r[1] > 1 && $r[1] < 99) ? $r : null;
+    }
+
+    private function DwdImg(string $url, string $alt, string $fallback, string $title, string $mark = '', bool $natural = false, string $region = ''): string
     {
         // Standortpunkt auf dem fertigen Bild: Lage in % aus dem Formular (der DWD veröffentlicht die Kartenausdehnung nicht)
         $mx = $mark !== '' ? $this->ReadPropertyFloat($mark . 'MarkX') : 0;
         $my = $mark !== '' ? $this->ReadPropertyFloat($mark . 'MarkY') : 0;
+        if ($mark !== '' && ($mx <= 0 || $my <= 0) && $region !== '' && ($cal = $this->ImgCalPos($region)) !== null) {
+            // nichts eingetragen: eingemessene Lage verwenden (bisher für Rheinland-Pfalz/Saarland und Deutschland)
+            [$mx, $my] = $cal;
+        }
         $dot = ($mx > 0 && $my > 0) ? '<span style="position:absolute;left:' . round($mx, 2) . '%;top:' . round($my, 2) . '%;width:14px;height:14px;margin:-7px;border-radius:50%;background:#e53935;border:3px solid #fff;box-shadow:0 0 0 1px #1d2733;pointer-events:none"></span>' : '';
         $help = '';
         $click = '';
@@ -4509,7 +4549,7 @@ class WetterPro extends IPSModule
         $url = $own !== '' ? htmlspecialchars($own) : 'https://www.dwd.de/DWD/wetter/radar/radfilm_' . $reg . '_akt.gif';
         $fb = 'https://www.dwd.de/DWD/wetter/radar/rad_' . $reg . '_akt.jpg';
         return '<div class="card"><div class="hd"><span class="lbl">Radarfilm · DWD</span><span class="src">' . htmlspecialchars(self::DWD_REGIONS[$reg] ?? $reg) . ' · letzte 2 h</span></div>'
-            . $this->DwdImg($url, 'Radarfilm vom DWD nicht erreichbar. Im Formular eine andere Region oder eine eigene Bildadresse eintragen.', $fb, 'DWD-Radarfilm', $view == 1 ? 'FilmDe' : 'Film', true)
+            . $this->DwdImg($url, 'Radarfilm vom DWD nicht erreichbar. Im Formular eine andere Region oder eine eigene Bildadresse eintragen.', $fb, 'DWD-Radarfilm', $view == 1 ? 'FilmDe' : 'Film', true, $own === '' ? $reg : '')
             . $this->ViewButtons('FilmView', [0 => htmlspecialchars(self::DWD_REGIONS[$view == 0 ? $reg : $this->ImgView('', 'DwdImgRegion')[0]] ?? 'Bundesland'), 1 => 'Deutschland'], $view)
             . '<div class="mut" style="font-size:10px">Quelle: Deutscher Wetterdienst</div></div>';
     }
@@ -4522,7 +4562,7 @@ class WetterPro extends IPSModule
         $url = $own !== '' ? htmlspecialchars($own) : 'https://www.dwd.de/DWD/wetter/aktuell/deutschland/bilder/wx_' . $reg . '_akt.jpg';
         $fb = $reg != 'brd' && $own === '' ? 'https://www.dwd.de/DWD/wetter/aktuell/deutschland/bilder/wx_brd_akt.jpg' : '';
         return '<div class="card"><div class="hd"><span class="lbl">Wetter aktuell · DWD</span><span class="src">' . htmlspecialchars(self::DWD_REGIONS[$reg] ?? $reg) . ' · Temperaturen</span></div>'
-            . $this->DwdImg($url, 'Wetterkarte vom DWD nicht erreichbar.', $fb, 'DWD-Wetterkarte', $view == 1 ? 'WxDe' : 'Wx')
+            . $this->DwdImg($url, 'Wetterkarte vom DWD nicht erreichbar.', $fb, 'DWD-Wetterkarte', $view == 1 ? 'WxDe' : 'Wx', false, $own === '' ? $reg : '')
             . $this->ViewButtons('WxView', [0 => htmlspecialchars(self::DWD_REGIONS[$view == 0 ? $reg : $this->ImgView('', 'DwdWxRegion')[0]] ?? 'Bundesland'), 1 => 'Deutschland'], $view)
             . '<div class="mut" style="font-size:10px">Quelle: Deutscher Wetterdienst</div></div>';
     }

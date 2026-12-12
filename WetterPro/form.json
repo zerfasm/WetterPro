@@ -2015,7 +2015,7 @@
         },
         {
           "type": "Label",
-          "caption": "Standortpunkt: 0 = aus. Der DWD veröffentlicht die Kartenausdehnung seiner fertigen Bilder nicht, deshalb wird die Lage einmal per Einrichthilfe bestimmt (je einmal für das Bundesland- und das Deutschland-Bild; Bundesland und Deutschland lassen sich in der Kachel umschalten)."
+          "caption": "Standortpunkt: 0 = automatisch, wo die DWD-Bilder eingemessen sind (Rheinland-Pfalz/Saarland und Deutschland), sonst aus. Der DWD veröffentlicht die Kartenausdehnung seiner fertigen Bilder nicht, deshalb wird die Lage einmal per Einrichthilfe bestimmt (je einmal für das Bundesland- und das Deutschland-Bild; Bundesland und Deutschland lassen sich in der Kachel umschalten)."
         },
         {
           "type": "RowLayout",
