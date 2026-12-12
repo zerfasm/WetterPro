@@ -91,6 +91,10 @@ Stelle in der WS View App unter *Weather Services → Customized* Folgendes ein:
 
 Im Modul stellst du die Anbindung „Ecowitt / Froggit / WU-Protokoll per WebHook“ ein.
 
+### Alle Stationswerte
+
+Die Kachel „Alle Stationswerte“ zeigt jeden Wert der letzten Stationsanfrage als Liste (Bezeichnung, Typ, Wert in metrischen Einheiten), wie die Variablenansicht in Symcon. Unter 6 → „Alle Stationswerte: welche Werte anzeigen?“ ist jeder Wert einzeln schaltbar (Knöpfe Alle an / Alle aus / Standard). Taupunkt, Hitzeindex, m/s und Beleuchtungsstärke werden berechnet, wenn die Station sie nicht sendet. Zugangsdaten (ID, PASSWORD, PASSKEY) werden nie angezeigt. `WPRO_ShowStationRaw($id)` zeigt die Rohdaten der letzten Anfrage.
+
 ### Netatmo einrichten
 
 1. Lege auf [dev.netatmo.com](https://dev.netatmo.com) unter *My Apps* eine App an.

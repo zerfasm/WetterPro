@@ -2230,6 +2230,369 @@
           "caption": "Kachel „Alle Stationswerte“ (zeigt jeden Wert, den die eigene Station liefert)"
         },
         {
+          "type": "ExpansionPanel",
+          "caption": "Alle Stationswerte: welche Werte anzeigen?",
+          "expanded": false,
+          "items": [
+            {
+              "type": "Label",
+              "caption": "Nur Werte, die die Station auch sendet, erscheinen. Taupunkt, Hitzeindex, m/s und Beleuchtungsstärke werden berechnet, wenn die Station sie nicht liefert."
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "Button",
+                  "caption": "Alle an",
+                  "onClick": "WPRO_StationValuesSelect($id, 'all');"
+                },
+                {
+                  "type": "Button",
+                  "caption": "Alle aus",
+                  "onClick": "WPRO_StationValuesSelect($id, 'none');"
+                },
+                {
+                  "type": "Button",
+                  "caption": "Standard (Messwerte an, Technik aus)",
+                  "onClick": "WPRO_StationValuesSelect($id, 'default');"
+                },
+                {
+                  "type": "Button",
+                  "caption": "Rohdaten der letzten Anfrage zeigen",
+                  "onClick": "echo WPRO_ShowStationRaw($id);"
+                }
+              ]
+            },
+            {
+              "type": "Label",
+              "caption": "Temperatur:"
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "CheckBox",
+                  "name": "SV_inTemp",
+                  "caption": "Innentemperatur"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_temp",
+                  "caption": "Außentemperatur"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_feels",
+                  "caption": "gefühlte Temperatur"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_dew",
+                  "caption": "Taupunkt"
+                }
+              ]
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "CheckBox",
+                  "name": "SV_heat",
+                  "caption": "Hitzeindex"
+                }
+              ]
+            },
+            {
+              "type": "Label",
+              "caption": "Feuchte:"
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "CheckBox",
+                  "name": "SV_inHum",
+                  "caption": "Luftfeuchtigkeit innen"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_hum",
+                  "caption": "Luftfeuchtigkeit außen"
+                }
+              ]
+            },
+            {
+              "type": "Label",
+              "caption": "Wind:"
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "CheckBox",
+                  "name": "SV_wind",
+                  "caption": "Windgeschwindigkeit km/h"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_windMs",
+                  "caption": "Windgeschwindigkeit m/s"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_gust",
+                  "caption": "Windböe km/h"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_gustMs",
+                  "caption": "Windböe m/s"
+                }
+              ]
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "CheckBox",
+                  "name": "SV_dir",
+                  "caption": "Windrichtung"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_windAvg",
+                  "caption": "Wind Mittel 2 min"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_dirAvg",
+                  "caption": "Windrichtung Mittel"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_gust10",
+                  "caption": "Böe 10 min"
+                }
+              ]
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "CheckBox",
+                  "name": "SV_gustMax",
+                  "caption": "Max. Böe heute"
+                }
+              ]
+            },
+            {
+              "type": "Label",
+              "caption": "Luftdruck:"
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "CheckBox",
+                  "name": "SV_pressAbs",
+                  "caption": "Luftdruck absolut"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_press",
+                  "caption": "Luftdruck relativ"
+                }
+              ]
+            },
+            {
+              "type": "Label",
+              "caption": "Regen:"
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "CheckBox",
+                  "name": "SV_rainNow",
+                  "caption": "Niederschlag"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_rainRate",
+                  "caption": "Regenrate"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_rainEvent",
+                  "caption": "Niederschlag Ereignis"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_rainHour",
+                  "caption": "Niederschlag stündlich"
+                }
+              ]
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "CheckBox",
+                  "name": "SV_rainDay",
+                  "caption": "Niederschlag täglich"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_rainWeek",
+                  "caption": "Niederschlag wöchentlich"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_rainMonth",
+                  "caption": "Niederschlag monatlich"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_rainYear",
+                  "caption": "Niederschlag Jahr"
+                }
+              ]
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "CheckBox",
+                  "name": "SV_rainTotal",
+                  "caption": "Gesamtregenmenge"
+                }
+              ]
+            },
+            {
+              "type": "Label",
+              "caption": "Strahlung & UV:"
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "CheckBox",
+                  "name": "SV_rad",
+                  "caption": "Sonneneinstrahlung"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_uv",
+                  "caption": "UV"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_lux",
+                  "caption": "Beleuchtungsstärke"
+                }
+              ]
+            },
+            {
+              "type": "Label",
+              "caption": "Blitz:"
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "CheckBox",
+                  "name": "SV_lDist",
+                  "caption": "Blitz Entfernung"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_lCount",
+                  "caption": "Blitze"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_lTime",
+                  "caption": "letzter Blitz"
+                }
+              ]
+            },
+            {
+              "type": "Label",
+              "caption": "Sonstiges / Technik:"
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "CheckBox",
+                  "name": "SV_date",
+                  "caption": "Datum"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_soft",
+                  "caption": "Software Typ"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_model",
+                  "caption": "Modell"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_action",
+                  "caption": "Aktion"
+                }
+              ]
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "CheckBox",
+                  "name": "SV_realtime",
+                  "caption": "Zeit real"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_freq",
+                  "caption": "Frequenz"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_radio",
+                  "caption": "Funkfrequenz"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_extra",
+                  "caption": "Zusatzsensoren (Kanäle, Boden, Feinstaub, CO₂, Leckage)"
+                }
+              ]
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "CheckBox",
+                  "name": "SV_batt",
+                  "caption": "Batteriezustände"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SV_unknown",
+                  "caption": "unbekannte Felder (Rohname)"
+                }
+              ]
+            },
+            {
+              "type": "CheckBox",
+              "name": "SV_types",
+              "caption": "Spalte „Typ“ (Float / Integer / String) anzeigen"
+            }
+          ]
+        },
+        {
           "type": "CheckBox",
           "name": "F_StationWatch",
           "caption": "Ausfallwarnung, wenn die eigene Station keine Daten mehr sendet (Grenze: „Daten veraltet nach“ unter 3)"

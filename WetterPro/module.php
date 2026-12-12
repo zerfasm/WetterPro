@@ -26,6 +26,55 @@ class WetterPro extends IPSModule
         'UV'          => ['model', 'station'],
         'Condition'   => ['model', 'dwd'],
     ];
+
+    /** Stationswerte für die Kachel „Alle Stationswerte“: id => [Bezeichnung, Gruppe, Standard an, Typ, Nachkommastellen, Einheit, Rohfelder, Umrechnung, Feld in ReadStation] */
+    private const SV_FIELDS = [
+        'inTemp'   => ['Innentemperatur', 'Temperatur', true, 'Float', 1, ' °C', ['tempinf', 'indoortempf'], 'f2c', 'inTemp'],
+        'temp'     => ['Außentemperatur', 'Temperatur', true, 'Float', 1, ' °C', ['tempf'], 'f2c', 'temp'],
+        'feels'    => ['gefühlte Temperatur', 'Temperatur', true, 'Float', 1, ' °C', ['windchillf', 'feelslikef'], 'f2c', 'feels'],
+        'dew'      => ['Taupunkt', 'Temperatur', true, 'Float', 1, ' °C', ['dewptf'], 'f2c', ''],
+        'heat'     => ['Hitzeindex', 'Temperatur', true, 'Float', 1, ' °C', ['heatindexf'], 'f2c', ''],
+        'inHum'    => ['Luftfeuchtigkeit innen', 'Feuchte', true, 'Float', 0, ' %', ['humidityin', 'indoorhumidity'], '', 'inHum'],
+        'hum'      => ['Luftfeuchtigkeit außen', 'Feuchte', true, 'Float', 0, ' %', ['humidity'], '', 'hum'],
+        'wind'     => ['Windgeschwindigkeit', 'Wind', true, 'Float', 1, ' km/h', ['windspeedmph'], 'mph', 'wind'],
+        'windMs'   => ['Windgeschwindigkeit', 'Wind', true, 'Float', 2, ' m/s', ['windspeedmph'], 'mph_ms', ''],
+        'gust'     => ['Windböe', 'Wind', true, 'Float', 1, ' km/h', ['windgustmph'], 'mph', 'gust'],
+        'gustMs'   => ['Windböe', 'Wind', true, 'Float', 2, ' m/s', ['windgustmph'], 'mph_ms', ''],
+        'dir'      => ['Windrichtung', 'Wind', true, 'Integer', 0, '°', ['winddir'], 'dir', 'dir'],
+        'windAvg'  => ['Wind Mittel 2 min', 'Wind', true, 'Float', 1, ' km/h', ['windspdmph_avg2m', 'windspdmph_avg10m'], 'mph', ''],
+        'dirAvg'   => ['Windrichtung Mittel', 'Wind', true, 'Integer', 0, '°', ['winddir_avg2m', 'winddir_avg10m'], 'dir', ''],
+        'gust10'   => ['Böe 10 min', 'Wind', true, 'Float', 1, ' km/h', ['windgustmph_10m'], 'mph', ''],
+        'gustMax'  => ['Max. Böe heute', 'Wind', true, 'Float', 1, ' km/h', ['maxdailygust'], 'mph', ''],
+        'pressAbs' => ['Luftdruck absolut', 'Luftdruck', true, 'Float', 1, ' hPa', ['baromabsin', 'absbaromin'], 'inhg', 'pressAbs'],
+        'press'    => ['Luftdruck relativ', 'Luftdruck', true, 'Float', 1, ' hPa', ['baromrelin', 'baromin'], 'inhg', 'press'],
+        'rainNow'  => ['Niederschlag', 'Regen', true, 'Float', 1, ' mm', ['rainin'], 'in', ''],
+        'rainRate' => ['Regenrate', 'Regen', true, 'Float', 1, ' mm/h', ['rainratein'], 'in', 'rainRate'],
+        'rainEvent' => ['Niederschlag Ereignis', 'Regen', true, 'Float', 1, ' mm', ['eventrainin'], 'in', ''],
+        'rainHour' => ['Niederschlag stündlich', 'Regen', true, 'Float', 1, ' mm', ['hourlyrainin'], 'in', ''],
+        'rainDay'  => ['Niederschlag täglich', 'Regen', true, 'Float', 1, ' mm', ['dailyrainin'], 'in', 'rainDay'],
+        'rainWeek' => ['Niederschlag wöchentlich', 'Regen', true, 'Float', 1, ' mm', ['weeklyrainin'], 'in', 'rainWeek'],
+        'rainMonth' => ['Niederschlag monatlich', 'Regen', true, 'Float', 1, ' mm', ['monthlyrainin'], 'in', 'rainMonth'],
+        'rainYear' => ['Niederschlag Jahr', 'Regen', true, 'Float', 1, ' mm', ['yearlyrainin'], 'in', 'rainYear'],
+        'rainTotal' => ['Gesamtregenmenge', 'Regen', true, 'Float', 1, ' mm', ['totalrainin'], 'in', ''],
+        'rad'      => ['Sonneneinstrahlung', 'Strahlung & UV', true, 'Float', 1, ' W/m²', ['solarradiation'], '', 'rad'],
+        'uv'       => ['UV', 'Strahlung & UV', true, 'Integer', 0, '', ['uv', 'UV'], '', 'uv'],
+        'lux'      => ['Beleuchtungsstärke', 'Strahlung & UV', true, 'Float', 0, ' lx', ['lux', 'light'], '', 'lux'],
+        'lDist'    => ['Blitz Entfernung', 'Blitz', true, 'Float', 0, ' km', ['lightning'], '', 'lDist'],
+        'lCount'   => ['Blitze', 'Blitz', true, 'Integer', 0, '', ['lightning_num'], '', 'lCount'],
+        'lTime'    => ['letzter Blitz', 'Blitz', true, 'String', 0, '', ['lightning_time'], 'unix', ''],
+        'date'     => ['Datum', 'Technik', false, 'String', 0, '', ['dateutc'], 'date', ''],
+        'soft'     => ['Software Typ', 'Technik', false, 'String', 0, '', ['softwaretype', 'stationtype'], 'str', ''],
+        'model'    => ['Modell', 'Technik', false, 'String', 0, '', ['model'], 'str', ''],
+        'action'   => ['Aktion', 'Technik', false, 'String', 0, '', ['action'], 'str', ''],
+        'realtime' => ['Zeit real', 'Technik', false, 'Integer', 0, '', ['realtime'], 'str', ''],
+        'freq'     => ['Frequenz', 'Technik', false, 'Integer', 0, '', ['rtfreq', 'interval'], 'str', ''],
+        'radio'    => ['Funkfrequenz', 'Technik', false, 'String', 0, '', ['freq'], 'str', ''],
+    ];
+    /** Sammelschalter für Felder ohne festen Eintrag */
+    private const SV_EXTRA = ['extra' => ['Zusatzsensoren (Kanäle, Boden, Blattnässe, Feinstaub, CO₂, Leckage)', true], 'batt' => ['Batteriezustände', true],
+        'unknown' => ['unbekannte Felder (mit Rohnamen)', true], 'types' => ['Spalte „Typ“ (Float / Integer / String) anzeigen', true]];
+    /** Felder, die nie angezeigt werden (Zugangsdaten) */
+    private const SV_SECRET = ['id', 'password', 'passkey', 'key', 'wpro_action', 'value'];
     private const FEATURES = [
         'F_Radar' => true, 'F_Nowcast' => true, 'F_Pollen' => true, 'F_UV' => true, 'F_AirQuality' => true, 'F_Dust' => true,
         'F_SunMoon' => true, 'F_Frost' => true, 'F_Thunder' => true, 'F_Lightning' => false, 'F_Dewpoint' => true, 'F_Trend' => true,
@@ -103,6 +152,12 @@ class WetterPro extends IPSModule
         $this->RegisterPropertyInteger('NotifySMTPID', 0);
         $this->RegisterPropertyInteger('EventScriptID', 0);
 
+        foreach (self::SV_FIELDS as $k => $def) {
+            $this->RegisterPropertyBoolean('SV_' . $k, $def[2]);
+        }
+        foreach (self::SV_EXTRA as $k => $def) {
+            $this->RegisterPropertyBoolean('SV_' . $k, $def[1]);
+        }
         foreach (self::FEATURES as $f => $def) {
             $this->RegisterPropertyBoolean($f, $def);
         }
@@ -187,6 +242,7 @@ class WetterPro extends IPSModule
         $this->RegisterAttributeInteger('SatView', -1);
         $this->RegisterAttributeInteger('WarnBase', -1);
         $this->RegisterAttributeString('HookLog', '[]');
+        $this->RegisterAttributeString('HookRaw', '');
         $this->RegisterAttributeString('HookSeenKey', '');
         $this->RegisterAttributeString('HookLastCfg', '');
         $this->RegisterAttributeString('LastTheme', '');
@@ -493,6 +549,31 @@ class WetterPro extends IPSModule
         return 'Schlüssel der Station übernommen (' . substr($k, 0, 6) . '…). Ab jetzt werden nur noch Daten mit diesem Schlüssel angenommen.';
     }
 
+    /** Schalter der Stationswerte im Formular setzen: mode all / none / default (übernommen wird erst mit „Änderungen übernehmen“) */
+    public function StationValuesSelect(string $mode): void
+    {
+        foreach (self::SV_FIELDS as $k => $def) {
+            $this->UpdateFormField('SV_' . $k, 'value', $mode == 'all' ? true : ($mode == 'none' ? false : $def[2]));
+        }
+        foreach (['extra', 'batt', 'unknown'] as $k) {
+            $this->UpdateFormField('SV_' . $k, 'value', $mode != 'none');
+        }
+    }
+
+    /** Rohdaten der letzten Stationsanfrage (ohne Zugangsdaten) */
+    public function ShowStationRaw(): string
+    {
+        $raw = json_decode($this->ReadAttributeString('HookRaw'), true);
+        if (!is_array($raw) || empty($raw['f'])) {
+            return 'Noch keine Daten von der Station empfangen.';
+        }
+        $out = ['Letzte Anfrage: ' . date('d.m.Y H:i:s', (int) $raw['ts']), ''];
+        foreach ($raw['f'] as $k => $val) {
+            $out[] = str_pad($k, 22) . $val;
+        }
+        return implode("\n", $out);
+    }
+
     public function ClearHookLog(): string
     {
         $this->WriteAttributeString('HookLog', '[]');
@@ -639,6 +720,15 @@ class WetterPro extends IPSModule
                 $d[$k] = null;
             }
         }
+        // Rohfelder der Anfrage für die Kachel „Alle Stationswerte“ merken (ohne Zugangsdaten, begrenzt)
+        $rawf = [];
+        foreach ($p as $rk => $rv) {
+            if (count($rawf) >= 120 || !is_scalar($rv) || !preg_match('/^[A-Za-z0-9_.\-]{1,40}$/', (string) $rk) || in_array(strtolower((string) $rk), self::SV_SECRET)) {
+                continue;
+            }
+            $rawf[(string) $rk] = mb_substr(trim((string) $rv), 0, 64);
+        }
+        $this->WriteAttributeString('HookRaw', json_encode(['ts' => time(), 'f' => $rawf]));
         $this->WriteAttributeString('Hook', json_encode($d));
         $this->SendDebug('WebHook', json_encode($d), 0);
         $this->HookLog($ip, $d['temp'] === null ? 'empfangen, aber keine Temperatur erkannt (Felder: ' . substr(implode(', ', array_keys($p)), 0, 160) . ')'
@@ -3463,6 +3553,7 @@ class WetterPro extends IPSModule
             . '.wp .dst{display:grid;grid-template-columns:minmax(0,1.5fr) 52px minmax(0,1fr) minmax(0,1fr);gap:6px;align-items:center;font-size:12px;line-height:1.25;padding:4px 0;border-top:1px solid var(--wp-line)}.wp .dst.own{border-top:0;background:var(--wp-card2);border-radius:8px;padding:6px 8px}.wp .dst>b{text-align:right}'
             . '.wp .hist{display:grid;grid-template-columns:40px minmax(0,1fr) auto auto;gap:10px;align-items:center;font-size:13px;padding:4px 0;border-top:1px solid var(--wp-line)}.wp .hist img,.wp .hist svg{width:34px!important;height:34px!important;margin:0!important}'
             . '.wp .bio{display:grid;gap:6px 10px;font-size:13px;align-items:baseline}'
+            . '.wp .grid>.full{grid-column:1/-1}.wp .svl{column-width:430px;column-gap:28px;font-size:13px}.wp .svr{display:grid;grid-template-columns:1fr 70px minmax(90px,auto);gap:10px;align-items:center;padding:6px 10px;border-radius:6px;break-inside:avoid}.wp .svl.nt .svr{grid-template-columns:1fr auto}.wp .svr:nth-child(odd){background:var(--wp-card2)}.wp .svr b{font-weight:600;text-align:right;white-space:nowrap}.wp .svt{font-size:11px}'
             . '.wp .grid>.rcard{grid-column:1/-1}.wp .sec{display:flex;flex-direction:column;gap:8px;min-width:0}.wp .sech{font-size:13px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--wp-mut);display:flex;align-items:center;gap:10px;margin-top:6px}.wp .sech:after{content:"";flex:1;height:1px;background:var(--wp-line)}'
             . '.wp .pair{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}@media (min-width:1400px){.wp .pair{grid-template-columns:minmax(0,var(--p1)) minmax(0,var(--p2))}.wp .pair>.sec>.grid{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}.wp .sec.wide>.grid{grid-template-columns:minmax(0,2.8fr) minmax(0,1.2fr)}.wp .sec.wide>.grid>.rcard{grid-column:auto}.wp .sec.wide>.grid>.rcard.w2{grid-column:span 2}.wp .sec.wide>.grid>.w2{grid-column:span 2}}'
             . '.wp .rsat{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}.wp .rsat.tri{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}.wp .dimg{position:relative;border-radius:12px;overflow:hidden;background:var(--wp-card2);display:flex;align-items:center;justify-content:center;aspect-ratio:5/4}.wp .dwrap{position:relative;height:100%;max-width:100%;display:flex}.wp .dwrap img{height:100%;width:auto;max-width:100%;object-fit:contain;display:block}.wp .dimg.nat{aspect-ratio:auto;min-height:120px}.wp .dimg.nat .dwrap{height:auto;width:100%}.wp .dimg.nat img{width:100%;height:auto}.wp .dimg .fail{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;color:#9fb0c2;font-size:12px;padding:16px}'
@@ -3605,7 +3696,7 @@ class WetterPro extends IPSModule
             $compact .= '<div style="font-size:13px;font-weight:600">' . htmlspecialchars($v['nowcast']['text']) . '</div></div>';
         }
         // Karten und Bilder nach Themen sammeln, dann gruppiert ausgeben
-        $bk = ['radar' => [], 'sat' => [], 'warn' => [], 'stations' => [], 'health' => [], 'home' => []];
+        $bk = ['radar' => [], 'sat' => [], 'warn' => [], 'stations' => [], 'stationAll' => [], 'health' => [], 'home' => []];
         if ($hasRadar && in_array($style, ['dwdmap', 'both'])) {
             $bk['radar'][] = str_replace('<div class="card"><div class="hd"><span class="lbl">Regenradar · DWD', '<div class="card rcard' . ($this->Feat('F_DwdFilm') ? '' : ' w2') . '"><div class="hd"><span class="lbl">Regenradar · DWD', $this->RadarDwdCard($v));
         }
@@ -3627,14 +3718,14 @@ class WetterPro extends IPSModule
         if ($this->ReadPropertyBoolean('Warnings') && $this->ReadPropertyString('WarnDisplay') != 'banner') {
             $bk['warn'][] = $this->WarnListCard($v['alerts']);
         }
-        if ($this->Feat('F_StationAll') && $this->StationActive()) {
-            $bk['stations'][] = $this->StationAllCard();
-        }
         $dc = $this->DwdCards($v);
         foreach (['stations' => 'stations', 'history' => 'stations', 'bio' => 'health', 'uv' => 'health'] as $k => $g) {
             if (($dc[$k] ?? '') !== '') {
                 $bk[$g][] = $dc[$k];
             }
+        }
+        if ($this->Feat('F_StationAll') && $this->StationActive()) {
+            $bk['stationAll'][] = $this->StationAllCard();
         }
         $cut = function (string $key, int $from) use (&$html, &$bk) {
             if (strlen($html) > $from) {
@@ -3779,7 +3870,7 @@ class WetterPro extends IPSModule
         }
         $cut('home', $cp);
         $sec = function (string $title, array $cards, string $cls = '') {
-            return count($cards) ? '<div class="sec' . $cls . '"><div class="sech">' . $title . '</div><div class="grid">' . implode('', $cards) . '</div></div>' : '';
+            return count($cards) ? '<div class="sec' . $cls . '">' . ($title !== '' ? '<div class="sech">' . $title . '</div>' : '') . '<div class="grid">' . implode('', $cards) . '</div></div>' : '';
         };
         $html .= $sec('Radar &amp; Niederschlag', $bk['radar'], ' wide');
         $pair = $sec('Satellit &amp; Wetterkarte', $bk['sat']) . $sec('Unwetter &amp; Warnungen', $bk['warn']);
@@ -3792,6 +3883,7 @@ class WetterPro extends IPSModule
             $html .= $pair;
         }
         $html .= $sec('Stationen &amp; Messwerte', $bk['stations']);
+        $html .= $sec(count($bk['stations']) ? '' : 'Eigene Station', $bk['stationAll']);
         $html .= $sec('Gesundheit, Luft &amp; Pollen', $bk['health']);
         $html .= $sec('Sonne, Garten &amp; Haus', $bk['home']);
         // Statistik
@@ -4791,41 +4883,162 @@ class WetterPro extends IPSModule
     }
 
     /** Alle Werte, die die eigene Station liefert (nicht gelieferte werden ausgeblendet) */
+    /** Wert eines Rohfelds in metrische Einheit umrechnen */
+    private function SvConvert(string $conv, string $raw)
+    {
+        if (in_array($conv, ['str', 'date', 'unix'])) {
+            if ($conv == 'date') {
+                $t = strtotime(str_replace('+', ' ', urldecode($raw)) . ' UTC');
+                return ($t !== false && $raw != 'now') ? date('d.m.Y H:i:s', $t) : ($raw == 'now' ? date('d.m.Y H:i:s') : $raw);
+            }
+            if ($conv == 'unix') {
+                return is_numeric($raw) && (int) $raw > 0 ? date('d.m.Y H:i', (int) $raw) : '–';
+            }
+            return $raw;
+        }
+        if (!is_numeric($raw)) {
+            return null;
+        }
+        $v = (float) $raw;
+        switch ($conv) {
+            case 'f2c':
+                return ($v - 32) * 5 / 9;
+            case 'mph':
+                return $v * 1.609344;
+            case 'mph_ms':
+                return $v * 0.44704;
+            case 'in':
+                return $v * 25.4;
+            case 'inhg':
+                return $v * 33.8639;
+        }
+        return $v;
+    }
+
+    /** Felder ohne festen Eintrag: Kanäle, Boden, Feinstaub usw. → [Bezeichnung, Typ, Wert, Gruppe] */
+    private function SvPattern(string $k, string $raw): array
+    {
+        $num = is_numeric($raw);
+        $f2c = function ($x) {
+            return $this->Fmt(((float) $x - 32) * 5 / 9, 1) . ' °C';
+        };
+        $rules = [
+            ['/^temp(\d+)f$/i', 'Temperatur Kanal %s', 'f'], ['/^humidity(\d+)$/i', 'Luftfeuchtigkeit Kanal %s', '%'],
+            ['/^(?:soiltemp|tf_ch)(\d+)f?$/i', 'Bodentemperatur %s', 'f'], ['/^soilmoisture(\d+)$/i', 'Bodenfeuchte %s', '%'],
+            ['/^leafwetness_ch(\d+)$/i', 'Blattnässe %s', '%'], ['/^pm25_avg_24h_ch(\d+)$/i', 'Feinstaub PM2,5 24 h Kanal %s', 'ug'],
+            ['/^pm25_ch(\d+)$/i', 'Feinstaub PM2,5 Kanal %s', 'ug'], ['/^pm10(?:_co2)?$/i', 'Feinstaub PM10', 'ug'], ['/^pm25(?:_co2)?$/i', 'Feinstaub PM2,5', 'ug'],
+            ['/^co2(?:in)?$/i', 'CO₂', 'ppm'], ['/^leak_?ch(\d+)$/i', 'Leckage %s', 'yn'], ['/^tf_co2$/i', 'Temperatur CO₂-Sensor', 'f'], ['/^humi_co2$/i', 'Luftfeuchte CO₂-Sensor', '%'],
+        ];
+        foreach ($rules as [$re, $lbl, $u]) {
+            if (preg_match($re, $k, $m)) {
+                $label = sprintf($lbl, $m[1] ?? '');
+                if (!$num) {
+                    return [$label, 'String', htmlspecialchars($raw), 'extra'];
+                }
+                $val = $u == 'f' ? $f2c($raw) : ($u == '%' ? $this->Fmt((float) $raw, 0) . ' %' : ($u == 'ug' ? $this->Fmt((float) $raw, 1) . ' µg/m³' : ($u == 'ppm' ? $this->Fmt((float) $raw, 0) . ' ppm' : ((float) $raw > 0 ? 'ja' : 'nein'))));
+                return [$label, $u == 'ppm' || $u == 'yn' ? 'Integer' : 'Float', $val, 'extra'];
+            }
+        }
+        if (preg_match('/batt/i', $k)) {
+            if (preg_match('/^(wh(25|26|65|68|80)batt|batt\d+|leakbatt\d+)$/i', $k) && in_array($raw, ['0', '1'], true)) {
+                return ['Batterie ' . preg_replace('/batt(ery)?/i', '', $k), 'Integer', $raw === '0' ? 'OK' : 'schwach', 'batt'];
+            }
+            return ['Batterie ' . preg_replace('/batt(ery)?/i', '', $k), $num && strpos($raw, '.') === false ? 'Integer' : ($num ? 'Float' : 'String'),
+                htmlspecialchars($raw) . ($num && strpos($raw, '.') !== false ? ' V' : ''), 'batt'];
+        }
+        return [$k, $num ? (strpos($raw, '.') !== false ? 'Float' : 'Integer') : 'String', htmlspecialchars($raw), 'unknown'];
+    }
+
+    /** Alle Werte der eigenen Station als Liste (wie die Variablenansicht in Symcon) */
     private function StationAllCard(): string
     {
         $st = $this->ReadStation();
-        $defs = [
-            'temp' => ['Außentemperatur', 1, ' °C'], 'feels' => ['gefühlt', 1, ' °C'], 'hum' => ['Luftfeuchte außen', 0, ' %'],
-            'inTemp' => ['Innentemperatur', 1, ' °C'], 'inHum' => ['Luftfeuchte innen', 0, ' %'],
-            'press' => ['Luftdruck (relativ)', 1, ' hPa'], 'pressAbs' => ['Luftdruck (absolut)', 1, ' hPa'],
-            'wind' => ['Wind', 1, ' km/h'], 'gust' => ['Böe', 1, ' km/h'], 'dir' => ['Windrichtung', 0, '°'],
-            'rainRate' => ['Regenrate', 1, ' mm/h'], 'rainDay' => ['Regen heute', 1, ' mm'], 'rainWeek' => ['Regen Woche', 1, ' mm'],
-            'rainMonth' => ['Regen Monat', 1, ' mm'], 'rainYear' => ['Regen Jahr', 1, ' mm'],
-            'rad' => ['Sonneneinstrahlung', 0, ' W/m²'], 'uv' => ['UV-Index', 0, ''], 'lux' => ['Beleuchtungsstärke', 0, ' lx'],
-            'lDist' => ['Blitz Entfernung', 0, ' km'], 'lCount' => ['Blitze', 0, ''],
-        ];
-        $rows = '';
-        foreach ($defs as $k => [$label, $dec, $unit]) {
-            if (!isset($st[$k]) || $st[$k] === null) {
+        $raw = json_decode($this->ReadAttributeString('HookRaw'), true);
+        $useRaw = $this->ReadPropertyString('StationMode') == 'webhook' && is_array($raw) && !empty($raw['f']);
+        $f = $useRaw ? $raw['f'] : [];
+        $rows = [];
+        $used = [];
+        $num = [];
+        foreach (self::SV_FIELDS as $id => [$label, $grp, $def, $type, $dec, $unit, $keys, $conv, $stKey]) {
+            $val = null;
+            if ($useRaw) {
+                foreach ($keys as $k) {
+                    if (isset($f[$k]) && $f[$k] !== '') {
+                        $val = $this->SvConvert($conv, (string) $f[$k]);
+                        $used[$k] = true;
+                        break;
+                    }
+                }
+            } elseif ($stKey !== '' && isset($st[$stKey]) && $st[$stKey] !== null) {
+                $val = (float) $st[$stKey];
+            }
+            if ($val !== null && !is_string($val)) {
+                $num[$id] = $val;
+            }
+            $rows[$id] = [$label, $type, $val, $dec, $unit, false];
+        }
+        // fehlende Werte aus vorhandenen berechnen
+        $t = $num['temp'] ?? null;
+        $rh = $num['hum'] ?? null;
+        if ($rows['dew'][2] === null && $t !== null && $rh !== null && $rh > 0) {
+            $g = log($rh / 100) + 17.62 * $t / (243.12 + $t);
+            $rows['dew'][2] = 243.12 * $g / (17.62 - $g);
+            $rows['dew'][5] = true;
+        }
+        if ($rows['heat'][2] === null && $t !== null && $rh !== null) {
+            $tf = $t * 9 / 5 + 32;
+            $hi = 0.5 * ($tf + 61 + ($tf - 68) * 1.2 + $rh * 0.094);
+            if (($hi + $tf) / 2 >= 80) {
+                $hi = -42.379 + 2.04901523 * $tf + 10.14333127 * $rh - 0.22475541 * $tf * $rh - 0.00683783 * $tf * $tf - 0.05481717 * $rh * $rh
+                    + 0.00122874 * $tf * $tf * $rh + 0.00085282 * $tf * $rh * $rh - 0.00000199 * $tf * $tf * $rh * $rh;
+            }
+            $rows['heat'][2] = ($hi - 32) * 5 / 9;
+            $rows['heat'][5] = true;
+        }
+        foreach (['windMs' => 'wind', 'gustMs' => 'gust'] as $ms => $kmh) {
+            if ($rows[$ms][2] === null && ($num[$kmh] ?? null) !== null) {
+                $rows[$ms][2] = $num[$kmh] / 3.6;
+                $rows[$ms][5] = true;
+            }
+        }
+        if ($rows['lux'][2] === null && ($num['rad'] ?? null) !== null) {
+            $rows['lux'][2] = $num['rad'] * 126.7;
+            $rows['lux'][5] = true;
+        }
+        $showType = $this->ReadPropertyBoolean('SV_types');
+        $html = '';
+        $add = function (string $label, string $type, string $val, bool $calc) use (&$html, $showType) {
+            $html .= '<div class="svr"><span>' . $label . ($calc ? ' <i class="mut" style="font-size:10px;font-style:normal">berechnet</i>' : '') . '</span>'
+                . ($showType ? '<span class="mut svt">' . $type . '</span>' : '') . '<b>' . $val . '</b></div>';
+        };
+        foreach ($rows as $id => [$label, $type, $val, $dec, $unit, $calc]) {
+            if ($val === null || !$this->ReadPropertyBoolean('SV_' . $id)) {
                 continue;
             }
-            $val = $this->Fmt((float) $st[$k], $dec) . $unit;
-            if ($k == 'dir') {
-                $val .= ' (' . $this->DirText((float) $st[$k]) . ')';
+            if (is_string($val)) {
+                $add($label, $type, htmlspecialchars($val), $calc);
+                continue;
             }
-            $rows .= '<div class="row"><span>' . $label . '</span><b>' . $val . '</b></div>';
+            $txt = $this->Fmt($val, $dec) . $unit;
+            if (in_array($id, ['dir', 'dirAvg'])) {
+                $txt .= ' (' . $this->DirText($val) . ')';
+            }
+            $add($label, $type, $txt, $calc);
         }
-        // Taupunkt und Hitzeindex aus Temperatur und Feuchte
-        if (($st['temp'] ?? null) !== null && ($st['hum'] ?? null) !== null && $st['hum'] > 0) {
-            $t = (float) $st['temp'];
-            $rh = (float) $st['hum'];
-            $g = log($rh / 100) + 17.62 * $t / (243.12 + $t);
-            $rows .= '<div class="row"><span>Taupunkt (berechnet)</span><b>' . $this->Fmt(243.12 * $g / (17.62 - $g), 1) . ' °C</b></div>';
+        foreach ($f as $k => $v) {
+            if (isset($used[$k]) || $v === '') {
+                continue;
+            }
+            [$label, $type, $val, $grp] = $this->SvPattern((string) $k, (string) $v);
+            if ($this->ReadPropertyBoolean('SV_' . $grp)) {
+                $add(htmlspecialchars($label), $type, $val, false);
+            }
         }
-        $age = ($st['ts'] ?? 0) > 0 ? intdiv(time() - (int) $st['ts'], 60) : -1;
-        $src = $age < 0 ? 'noch keine Daten' : ('Stand ' . date('H:i:s', (int) $st['ts']) . ($age > 0 ? ' · vor ' . $age . ' min' : ''));
-        return '<div class="card"><div class="hd"><span class="lbl">Alle Stationswerte</span><span class="src">' . $src . '</span></div>'
-            . ($rows !== '' ? '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:6px 18px">' . $rows . '</div>' : '<span class="mut" style="font-size:12px">Die Station hat noch keine Werte geliefert.</span>')
+        $ts = $useRaw ? (int) $raw['ts'] : (int) ($st['ts'] ?? 0);
+        $age = $ts > 0 ? intdiv(time() - $ts, 60) : -1;
+        $src = $age < 0 ? 'noch keine Daten' : ('Stand ' . date('H:i:s', $ts) . ($age > 0 ? ' · vor ' . $age . ' min' : ''));
+        return '<div class="card full"><div class="hd"><span class="lbl">Alle Stationswerte</span><span class="src">' . $src . '</span></div>'
+            . ($html !== '' ? '<div class="svl' . ($showType ? '' : ' nt') . '">' . $html . '</div>' : '<span class="mut" style="font-size:12px">Die Station hat noch keine Werte geliefert (oder alle Werte sind im Formular ausgeschaltet).</span>')
             . (!empty($st['stale']) ? '<div style="font-size:12px;color:#e53935">Daten veraltet – Station sendet nicht mehr.</div>' : '') . '</div>';
     }
 
