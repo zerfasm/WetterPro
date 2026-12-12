@@ -37,6 +37,7 @@ class WetterPro extends IPSModule
         'F_DwdStations' => true, 'F_DwdBio' => true, 'F_DwdUV' => true, 'F_History' => true, 'F_Satellite' => true,
         // v2.4 fertige DWD-Bilder
         'F_DwdFilm' => true, 'F_DwdWxMap' => true, 'F_DwdWarnMap' => true,
+        'F_StationAll' => true,
     ];
     private const POLLEN = ['Hasel', 'Erle', 'Esche', 'Birke', 'Graeser', 'Roggen', 'Beifuss', 'Ambrosia'];
     private const POLLEN_NAMES = ['Hasel' => 'Hasel', 'Erle' => 'Erle', 'Esche' => 'Esche', 'Birke' => 'Birke', 'Graeser' => 'Gräser', 'Roggen' => 'Roggen', 'Beifuss' => 'Beifuß', 'Ambrosia' => 'Ambrosia'];
@@ -1702,6 +1703,17 @@ class WetterPro extends IPSModule
                 }
             }
             return [$res, $s];
+        }
+        // letzte Rückfallebene: eigene Station, dann Modell, dann DWD – Hauptsache ein Wert (z. B. UV 0 nachts)
+        foreach (['station', 'model', 'dwd'] as $s) {
+            $d = $src[$s] ?? [];
+            if (isset($d[$fields[0]]) && $d[$fields[0]] !== null && empty($d['stale'])) {
+                $res = [];
+                foreach ($fields as $f) {
+                    $res[$f] = $d[$f] ?? null;
+                }
+                return [$res, $s];
+            }
         }
         $res = [];
         foreach ($fields as $f) {
@@ -3541,7 +3553,7 @@ class WetterPro extends IPSModule
             $kv[] = ['Taupunkt', $this->Fmt($c['dew'], 1) . '°', $c['absHum'] !== null ? $this->Fmt($c['absHum'], 1) . ' g/m³' : ''];
         }
         if ($this->Feat('F_UV')) {
-            $kv[] = ['UV-Index', $this->Fmt($c['uv'], 1), 'heute max ' . $this->Fmt($v['days'][0]['uv'] ?? null, 1)];
+            $kv[] = ['UV-Index', $this->Fmt($c['uv'], 1), isset($v['days'][0]['uv']) ? 'heute max ' . $this->Fmt($v['days'][0]['uv'], 1) : ''];
         }
         $kv[] = ['Sichtweite', $c['vis'] !== null ? $this->Fmt($c['vis'] / 1000, 1) . ' km' : '–', ''];
         $html .= '<div class="card" style="grid-column:span 2"><div class="kv">';
@@ -3614,6 +3626,9 @@ class WetterPro extends IPSModule
         }
         if ($this->ReadPropertyBoolean('Warnings') && $this->ReadPropertyString('WarnDisplay') != 'banner') {
             $bk['warn'][] = $this->WarnListCard($v['alerts']);
+        }
+        if ($this->Feat('F_StationAll') && $this->StationActive()) {
+            $bk['stations'][] = $this->StationAllCard();
         }
         $dc = $this->DwdCards($v);
         foreach (['stations' => 'stations', 'history' => 'stations', 'bio' => 'health', 'uv' => 'health'] as $k => $g) {
@@ -4773,6 +4788,45 @@ class WetterPro extends IPSModule
             . $this->DwdImg($url, 'Wetterkarte vom DWD nicht erreichbar.', $fb, 'DWD-Wetterkarte', $view == 1 ? 'WxDe' : 'Wx', false, $own === '' ? $reg : '')
             . $this->CardFoot($this->ViewButtons('WxView', [0 => $this->RegBtn($view == 0 ? $reg : $this->ImgView('', 'DwdWxRegion')[0]), 1 => 'Deutschland'], $view)
             . '<div class="mut" style="font-size:10px">Quelle: Deutscher Wetterdienst</div>') . '</div>';
+    }
+
+    /** Alle Werte, die die eigene Station liefert (nicht gelieferte werden ausgeblendet) */
+    private function StationAllCard(): string
+    {
+        $st = $this->ReadStation();
+        $defs = [
+            'temp' => ['Außentemperatur', 1, ' °C'], 'feels' => ['gefühlt', 1, ' °C'], 'hum' => ['Luftfeuchte außen', 0, ' %'],
+            'inTemp' => ['Innentemperatur', 1, ' °C'], 'inHum' => ['Luftfeuchte innen', 0, ' %'],
+            'press' => ['Luftdruck (relativ)', 1, ' hPa'], 'pressAbs' => ['Luftdruck (absolut)', 1, ' hPa'],
+            'wind' => ['Wind', 1, ' km/h'], 'gust' => ['Böe', 1, ' km/h'], 'dir' => ['Windrichtung', 0, '°'],
+            'rainRate' => ['Regenrate', 1, ' mm/h'], 'rainDay' => ['Regen heute', 1, ' mm'], 'rainWeek' => ['Regen Woche', 1, ' mm'],
+            'rainMonth' => ['Regen Monat', 1, ' mm'], 'rainYear' => ['Regen Jahr', 1, ' mm'],
+            'rad' => ['Sonneneinstrahlung', 0, ' W/m²'], 'uv' => ['UV-Index', 0, ''], 'lux' => ['Beleuchtungsstärke', 0, ' lx'],
+            'lDist' => ['Blitz Entfernung', 0, ' km'], 'lCount' => ['Blitze', 0, ''],
+        ];
+        $rows = '';
+        foreach ($defs as $k => [$label, $dec, $unit]) {
+            if (!isset($st[$k]) || $st[$k] === null) {
+                continue;
+            }
+            $val = $this->Fmt((float) $st[$k], $dec) . $unit;
+            if ($k == 'dir') {
+                $val .= ' (' . $this->DirText((float) $st[$k]) . ')';
+            }
+            $rows .= '<div class="row"><span>' . $label . '</span><b>' . $val . '</b></div>';
+        }
+        // Taupunkt und Hitzeindex aus Temperatur und Feuchte
+        if (($st['temp'] ?? null) !== null && ($st['hum'] ?? null) !== null && $st['hum'] > 0) {
+            $t = (float) $st['temp'];
+            $rh = (float) $st['hum'];
+            $g = log($rh / 100) + 17.62 * $t / (243.12 + $t);
+            $rows .= '<div class="row"><span>Taupunkt (berechnet)</span><b>' . $this->Fmt(243.12 * $g / (17.62 - $g), 1) . ' °C</b></div>';
+        }
+        $age = ($st['ts'] ?? 0) > 0 ? intdiv(time() - (int) $st['ts'], 60) : -1;
+        $src = $age < 0 ? 'noch keine Daten' : ('Stand ' . date('H:i:s', (int) $st['ts']) . ($age > 0 ? ' · vor ' . $age . ' min' : ''));
+        return '<div class="card"><div class="hd"><span class="lbl">Alle Stationswerte</span><span class="src">' . $src . '</span></div>'
+            . ($rows !== '' ? '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:6px 18px">' . $rows . '</div>' : '<span class="mut" style="font-size:12px">Die Station hat noch keine Werte geliefert.</span>')
+            . (!empty($st['stale']) ? '<div style="font-size:12px;color:#e53935">Daten veraltet – Station sendet nicht mehr.</div>' : '') . '</div>';
     }
 
     /** Aktuelle amtliche Warnungen für den Standort als Kachel */

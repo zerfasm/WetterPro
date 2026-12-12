@@ -2226,6 +2226,11 @@
         },
         {
           "type": "CheckBox",
+          "name": "F_StationAll",
+          "caption": "Kachel „Alle Stationswerte“ (zeigt jeden Wert, den die eigene Station liefert)"
+        },
+        {
+          "type": "CheckBox",
           "name": "F_StationWatch",
           "caption": "Ausfallwarnung, wenn die eigene Station keine Daten mehr sendet (Grenze: „Daten veraltet nach“ unter 3)"
         },
