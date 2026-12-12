@@ -184,6 +184,7 @@ class WetterPro extends IPSModule
         $this->RegisterAttributeInteger('WarnView', -1);
         $this->RegisterAttributeInteger('SatView', -1);
         $this->RegisterAttributeInteger('WarnBase', -1);
+        $this->RegisterAttributeString('HookLog', '[]');
         $this->RegisterAttributeString('LastTheme', '');
         $this->RegisterAttributeString('NetatmoToken', '{}');
         $this->RegisterAttributeString('FcLog', '{}');
@@ -461,6 +462,29 @@ class WetterPro extends IPSModule
 
     // ------------------------------------------------------------------ WebHook
 
+    /** Empfangs-Log des Stations-WebHooks (letzte 15 Anfragen) */
+    private function HookLog(string $ip, string $text)
+    {
+        $log = json_decode($this->ReadAttributeString('HookLog'), true) ?: [];
+        array_unshift($log, [time(), $ip, $text]);
+        $this->WriteAttributeString('HookLog', json_encode(array_slice($log, 0, 15)));
+    }
+
+    public function ShowHookLog(): string
+    {
+        $out = ['Adresse für die Station: http://<IP des Symcon-Servers>:3777/hook/wetterpro' . $this->InstanceID,
+            'Anbindung unter 3: ' . $this->ReadPropertyString('StationMode') . ($this->ReadPropertyString('StationMode') == 'webhook' ? '' : '  <-- muss „Ecowitt / Froggit / WU-Protokoll per WebHook“ sein'),
+            'Nur Heimnetz: ' . ($this->ReadPropertyBoolean('HookLocalOnly') ? 'ja' : 'nein') . ' · Schlüssel: ' . (trim($this->ReadPropertyString('HookKey')) !== '' ? 'gesetzt' : 'keiner'), ''];
+        $log = json_decode($this->ReadAttributeString('HookLog'), true) ?: [];
+        if (count($log) == 0) {
+            $out[] = 'Noch keine Anfrage angekommen. Die Station erreicht den Symcon-Server nicht: IP, Port 3777, Pfad und „HTTP“ (nicht HTTPS) in der App prüfen.';
+        }
+        foreach ($log as [$t, $ip, $txt]) {
+            $out[] = date('d.m. H:i:s', (int) $t) . '  ' . $ip . '  ' . $txt;
+        }
+        return implode("\n", $out);
+    }
+
     /** Private Adressbereiche (Heimnetz) */
     private function IsLocalIp(string $ip): bool
     {
@@ -485,14 +509,31 @@ class WetterPro extends IPSModule
             }
             return;
         }
-        if (count($p) == 0 || $this->ReadPropertyString('StationMode') != 'webhook') {
+        // Ecowitt sendet per POST; falls $_POST leer bleibt, den Rohinhalt auswerten
+        if (count($_POST) == 0) {
+            $raw = (string) @file_get_contents('php://input');
+            if ($raw !== '' && strlen($raw) < 8192) {
+                parse_str($raw, $body);
+                if (is_array($body)) {
+                    $p = array_merge($p, $body);
+                }
+            }
+        }
+        $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+        if (count($p) == 0) {
+            $this->HookLog($ip, 'leere Anfrage (Aufruf im Browser?)');
+            echo 'WetterPro WebHook';
+            return;
+        }
+        if ($this->ReadPropertyString('StationMode') != 'webhook') {
+            $this->HookLog($ip, 'ignoriert: unter 3 steht die Anbindung nicht auf „WebHook“ (' . count($p) . ' Werte empfangen)');
             echo 'WetterPro WebHook';
             return;
         }
         // Absicherung des Stationsempfangs: nur aus dem Heimnetz und/oder nur mit Schlüssel
-        $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
         if ($this->ReadPropertyBoolean('HookLocalOnly') && $ip !== '' && !$this->IsLocalIp($ip)) {
             $this->SendDebug('WebHook', 'abgelehnt (nicht aus dem Heimnetz): ' . $ip, 0);
+            $this->HookLog($ip, 'abgelehnt: Absender nicht im Heimnetz (Schalter „nur aus dem Heimnetz“ unter 3)');
             @http_response_code(403);
             echo 'forbidden';
             return;
@@ -507,6 +548,7 @@ class WetterPro extends IPSModule
                 }
             }
             if (!$ok) {
+                $this->HookLog($ip, 'abgelehnt: Schlüssel passt nicht (gesendet PASSKEY ' . substr((string) ($p['PASSKEY'] ?? '–'), 0, 40) . ', ID ' . substr((string) ($p['ID'] ?? '–'), 0, 40) . ')');
                 $this->SendDebug('WebHook', 'abgelehnt (falscher Schlüssel) von ' . $ip . ' · gesendet PASSKEY=' . substr((string) ($p['PASSKEY'] ?? ''), 0, 40) . ' ID=' . substr((string) ($p['ID'] ?? ''), 0, 40), 0);
                 @http_response_code(403);
                 echo 'forbidden';
@@ -555,6 +597,8 @@ class WetterPro extends IPSModule
         }
         $this->WriteAttributeString('Hook', json_encode($d));
         $this->SendDebug('WebHook', json_encode($d), 0);
+        $this->HookLog($ip, $d['temp'] === null ? 'empfangen, aber keine Temperatur erkannt (Felder: ' . substr(implode(', ', array_keys($p)), 0, 160) . ')'
+            : 'OK: ' . $this->Fmt($d['temp'], 1) . ' °C, ' . $this->Fmt($d['hum'], 0) . ' %, ' . $this->Fmt($d['press'], 0) . ' hPa');
         echo 'success';
         $this->Refresh(true);
     }

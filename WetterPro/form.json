@@ -285,6 +285,11 @@
           ]
         },
         {
+          "type": "Button",
+          "caption": "Empfangs-Log anzeigen (kommt etwas von der Station an?)",
+          "onClick": "echo WPRO_ShowHookLog($id);"
+        },
+        {
           "type": "Label",
           "name": "HookInfo",
           "caption": "WebHook: /hook/wetterpro<InstanzID> (bei Ecowitt „Benutzerdefinierter Server“, Protokoll Ecowitt oder Wunderground)"
