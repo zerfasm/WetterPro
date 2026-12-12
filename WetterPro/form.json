@@ -2050,6 +2050,29 @@
             },
             {
               "type": "Select",
+              "name": "WarnMapBase",
+              "caption": "Kartenhintergrund",
+              "options": [
+                {
+                  "caption": "farbig",
+                  "value": "farbe"
+                },
+                {
+                  "caption": "grau",
+                  "value": "grau"
+                }
+              ]
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "WarnMapOpacity",
+              "caption": "Deckkraft Warnflächen",
+              "suffix": "%",
+              "minimum": 30,
+              "maximum": 100
+            },
+            {
+              "type": "Select",
               "name": "WarnMapRegion",
               "caption": "Region des fertigen Bildes",
               "options": [
@@ -2178,9 +2201,33 @@
       "expanded": false,
       "items": [
         {
-          "type": "CheckBox",
-          "name": "Warnings",
-          "caption": "Amtliche DWD-Warnungen abrufen"
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "Warnings",
+              "caption": "Amtliche DWD-Warnungen abrufen"
+            },
+            {
+              "type": "Select",
+              "name": "WarnDisplay",
+              "caption": "Anzeige in der Kachel",
+              "options": [
+                {
+                  "caption": "Band oben und Kachel unter „Unwetter & Warnungen“",
+                  "value": "both"
+                },
+                {
+                  "caption": "nur Kachel unter „Unwetter & Warnungen“",
+                  "value": "card"
+                },
+                {
+                  "caption": "nur Band oben",
+                  "value": "banner"
+                }
+              ]
+            }
+          ]
         },
         {
           "type": "RowLayout",
