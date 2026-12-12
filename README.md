@@ -41,6 +41,14 @@ Wetter Pro führt die Daten deiner eigenen Wetterstation mit Profi-Wetterdaten f
   * Mini-Kachel für Handy oder Wand-Tablet: Variable „Wetter kompakt (HTML)“. Für die Kachel-Visualisierung wählst du im Formular, ob die große oder die Mini-Kachel gezeigt wird.
   * Vorhersagegüte: Jeden Tag wird die Prognose vom Vortag (Höchst-, Tiefstwert, Regen ja/nein) mit deiner Station verglichen. Angezeigt werden der mittlere Fehler, die Regen-Trefferquote, eine Tendenz (zu warm oder zu kalt) und die Abweichung Station gegen Modell im Moment. Die Auswertung beginnt am Tag nach der Installation.
   * Ausfallwarnung: Sendet die Station länger als „Daten veraltet nach“ nichts, erscheint ein roter Hinweis in der Kachel, die Variable „Wetterstation erreichbar“ wird false und das Ereignis-Skript bekommt `STATION_OFFLINE`.
+* **DWD-Daten (ab v2.0)**, jede einzeln schaltbar:
+  * DWD-Radarkarte: echte Radarbilder des DWD (Ebene Niederschlagsradar) über einer Straßenkarte (OpenStreetMap oder eigener Kachelserver), Schleife der letzten 2 Stunden, Ausschnitt Nah / Region / Deutschland per Knopf. Das bisherige kompakte Radar bleibt wählbar. Die Bilder lädt der Browser direkt vom DWD.
+  * DWD-Stationen in der Nähe mit Abgleich zur eigenen Station
+  * Biowetter vom DWD (Regionen A–K, automatisch aus der Pollenregion)
+  * UV-Index-Vorhersage vom DWD für 3 Tage (nächster Messort)
+  * Rückblick: das Wetter heute vor 1, 5 und 10 Jahren (DWD-Messungen über Bright Sky)
+  * Satellitenbild (Meteosat, tagsüber sichtbar, nachts Infrarot) mit Standortmarker
+  * DWD-MOSMIX ist als Vorhersageanbieter „Bright Sky (DWD MOSMIX)“ wählbar, der Regen-Nowcast für 2 Stunden kommt aus dem DWD-Radar.
 * **Hausautomation:** Bool-Variablen für folgende Funktionen.
   * Sturmschutz
   * Beschattung je Fassade (Sonnenstand und Strahlung)

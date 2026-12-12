@@ -1488,9 +1488,198 @@
           ]
         },
         {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Select",
+              "name": "RadarStyle",
+              "caption": "Radar-Darstellung",
+              "options": [
+                {
+                  "caption": "DWD-Radarkarte mit Straßenkarte (Bilder vom DWD)",
+                  "value": "dwdmap"
+                },
+                {
+                  "caption": "Kompaktes Radar (bisherige Darstellung)",
+                  "value": "classic"
+                }
+              ]
+            },
+            {
+              "type": "Select",
+              "name": "RadarZoomDefault",
+              "caption": "Ausschnitt (Voreinstellung)",
+              "options": [
+                {
+                  "caption": "Nah (ca. 60 km)",
+                  "value": 0
+                },
+                {
+                  "caption": "Region (ca. 220 km)",
+                  "value": 1
+                },
+                {
+                  "caption": "Deutschland",
+                  "value": 2
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "ValidationTextBox",
+          "name": "MapTileURL",
+          "caption": "Kartenkacheln (leer = OpenStreetMap, Platzhalter {z} {x} {y})",
+          "width": "620px"
+        },
+        {
           "type": "CheckBox",
           "name": "F_RadarLoop",
-          "caption": "Regenradar animiert (letzte 2 h + 1 h Prognose, braucht „Regenradar“)"
+          "caption": "Kompaktes Radar animiert (letzte 2 h + 1 h Prognose)"
+        },
+        {
+          "type": "Label",
+          "caption": "Weitere DWD-Daten:"
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "F_DwdStations",
+              "caption": "DWD-Stationen in der Nähe (Abgleich mit eigener Station)"
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "DwdStationCount",
+              "caption": "Anzahl",
+              "minimum": 1,
+              "maximum": 5
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "DwdStationRadius",
+              "caption": "Umkreis",
+              "suffix": "km",
+              "minimum": 5,
+              "maximum": 80
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "F_DwdBio",
+              "caption": "Biowetter vom DWD"
+            },
+            {
+              "type": "Select",
+              "name": "BioZone",
+              "caption": "Biowetter-Region",
+              "options": [
+                {
+                  "caption": "automatisch (aus Pollenregion)",
+                  "value": "auto"
+                },
+                {
+                  "caption": "A · Schleswig-Holstein, Hamburg, nördl. Niedersachsen, Bremen",
+                  "value": "A"
+                },
+                {
+                  "caption": "B · Mecklenburg-Vorpommern",
+                  "value": "B"
+                },
+                {
+                  "caption": "C · Südwestl. Niedersachsen, NRW",
+                  "value": "C"
+                },
+                {
+                  "caption": "D · Östl./südl. Niedersachsen",
+                  "value": "D"
+                },
+                {
+                  "caption": "E · Berlin, Brandenburg, nördl. Sachsen-Anhalt",
+                  "value": "E"
+                },
+                {
+                  "caption": "F · Hessen, Rheinland-Pfalz, Saarland",
+                  "value": "F"
+                },
+                {
+                  "caption": "G · Südl. Sachsen-Anhalt, Thüringen, Sachsen",
+                  "value": "G"
+                },
+                {
+                  "caption": "H · Baden",
+                  "value": "H"
+                },
+                {
+                  "caption": "I · Württemberg, Franken",
+                  "value": "I"
+                },
+                {
+                  "caption": "J · Niederbayern, Oberpfalz, östl. Oberfranken",
+                  "value": "J"
+                },
+                {
+                  "caption": "K · Schwaben, Oberbayern",
+                  "value": "K"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "F_DwdUV",
+              "caption": "UV-Vorhersage vom DWD (3 Tage)"
+            },
+            {
+              "type": "ValidationTextBox",
+              "name": "UVCity",
+              "caption": "UV-Messort (leer = nächster)"
+            }
+          ]
+        },
+        {
+          "type": "CheckBox",
+          "name": "F_History",
+          "caption": "Rückblick: heute vor 1, 5 und 10 Jahren (DWD-Messungen)"
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "F_Satellite",
+              "caption": "Satellitenbild (DWD, Meteosat)"
+            },
+            {
+              "type": "Select",
+              "name": "SatelliteArea",
+              "caption": "Ausschnitt",
+              "options": [
+                {
+                  "caption": "Umgebung (ca. 900 km)",
+                  "value": 0
+                },
+                {
+                  "caption": "Mitteleuropa",
+                  "value": 1
+                }
+              ]
+            },
+            {
+              "type": "ValidationTextBox",
+              "name": "SatelliteLayer",
+              "caption": "WMS-Ebene (leer = Standard)"
+            }
+          ]
         },
         {
           "type": "RowLayout",
