@@ -3099,6 +3099,112 @@
               "caption": "Ambrosia"
             }
           ]
+        },
+        {
+          "type": "ExpansionPanel",
+          "caption": "Sonne & Mond: Variablen",
+          "expanded": false,
+          "items": [
+            {
+              "type": "Label",
+              "caption": "Gilt, wenn oben „Sonne & Mond“ eingeschaltet ist. Die Kachel zeigt immer alle Werte; hier wählst du, welche als Variable angelegt werden. Azimut und Höhe bleiben, solange die Beschattung (9) sie braucht."
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "CheckBox",
+                  "name": "SMV_Sunrise",
+                  "caption": "Sonnenaufgang (Text)"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SMV_Sunset",
+                  "caption": "Sonnenuntergang (Text)"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SMV_SunriseTime",
+                  "caption": "Sonnenaufgang (Zeitpunkt, für Schaltungen)"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SMV_SunsetTime",
+                  "caption": "Sonnenuntergang (Zeitpunkt)"
+                }
+              ]
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "CheckBox",
+                  "name": "SMV_DawnTime",
+                  "caption": "Dämmerung Beginn"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SMV_DuskTime",
+                  "caption": "Dämmerung Ende"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SMV_IsDay",
+                  "caption": "Tag / Nacht"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SMV_DayLength",
+                  "caption": "Tageslänge (Text)"
+                }
+              ]
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "CheckBox",
+                  "name": "SMV_DayLengthMinutes",
+                  "caption": "Tageslänge (Minuten)"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SMV_SunAzimuth",
+                  "caption": "Sonnenazimut"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SMV_SunElevation",
+                  "caption": "Sonnenhöhe"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SMV_MoonPhase",
+                  "caption": "Mondphase"
+                }
+              ]
+            },
+            {
+              "type": "RowLayout",
+              "items": [
+                {
+                  "type": "CheckBox",
+                  "name": "SMV_MoonIllumination",
+                  "caption": "Mondbeleuchtung %"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SMV_NextFullMoon",
+                  "caption": "Nächster Vollmond"
+                },
+                {
+                  "type": "CheckBox",
+                  "name": "SMV_NextNewMoon",
+                  "caption": "Nächster Neumond"
+                }
+              ]
+            }
+          ]
         }
       ]
     },

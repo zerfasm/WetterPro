@@ -90,6 +90,24 @@ class WetterPro extends IPSModule
         'St_GustMax'   => ['Max. Böe heute (Station)', 'WPRO.Wind', 'gustMax', false],
         'St_Lux'       => ['Beleuchtungsstärke (Station)', 'WPRO.Lux', 'lux', false],
     ];
+    /** Variablen zu Sonne & Mond: Ident => [Name, Typ, Profil, Standard an] */
+    private const SM_VARS = [
+        'Sunrise'          => ['Sonnenaufgang', 3, '', true],
+        'Sunset'           => ['Sonnenuntergang', 3, '', true],
+        'SunriseTime'      => ['Sonnenaufgang (Zeitpunkt)', 1, '~UnixTimestampTime', true],
+        'SunsetTime'       => ['Sonnenuntergang (Zeitpunkt)', 1, '~UnixTimestampTime', true],
+        'DawnTime'         => ['Dämmerung Beginn (bürgerlich)', 1, '~UnixTimestampTime', true],
+        'DuskTime'         => ['Dämmerung Ende (bürgerlich)', 1, '~UnixTimestampTime', true],
+        'IsDay'            => ['Tag / Nacht', 0, 'WPRO.DayNight', true],
+        'DayLength'        => ['Tageslänge', 3, '', true],
+        'DayLengthMinutes' => ['Tageslänge (Minuten)', 1, 'WPRO.Minutes', false],
+        'SunAzimuth'       => ['Sonnenazimut', 2, 'WPRO.Degree', true],
+        'SunElevation'     => ['Sonnenhöhe', 2, 'WPRO.Degree', true],
+        'MoonPhase'        => ['Mondphase', 3, '', true],
+        'MoonIllumination' => ['Mondbeleuchtung', 1, 'WPRO.Percent', true],
+        'NextFullMoon'     => ['Nächster Vollmond', 1, '~UnixTimestampDate', true],
+        'NextNewMoon'      => ['Nächster Neumond', 1, '~UnixTimestampDate', true],
+    ];
     private const FEATURES = [
         'F_Radar' => true, 'F_Nowcast' => true, 'F_Pollen' => true, 'F_UV' => true, 'F_AirQuality' => true, 'F_Dust' => true,
         'F_SunMoon' => true, 'F_Frost' => true, 'F_Thunder' => true, 'F_Lightning' => false, 'F_Dewpoint' => true, 'F_Trend' => true,
@@ -172,6 +190,9 @@ class WetterPro extends IPSModule
         }
         foreach (self::ST_VARS as $k => $def) {
             $this->RegisterPropertyBoolean($k, $def[3]);
+        }
+        foreach (self::SM_VARS as $k => $def) {
+            $this->RegisterPropertyBoolean('SMV_' . $k, $def[3]);
         }
         foreach (self::SV_EXTRA as $k => $def) {
             $this->RegisterPropertyBoolean('SV_' . $k, $def[1]);
@@ -2496,10 +2517,13 @@ class WetterPro extends IPSModule
         $toNew = $syn - $age;
         $rise = is_int($info['sunrise']) ? $info['sunrise'] : null;
         $set = is_int($info['sunset']) ? $info['sunset'] : null;
+        $iy = date_sun_info($now - 86400, $lat, $lon);
+        $lenY = (is_int($iy['sunrise']) && is_int($iy['sunset'])) ? $iy['sunset'] - $iy['sunrise'] : null;
         return [
             'rise' => $rise, 'set' => $set, 'dawn' => is_int($info['civil_twilight_begin']) ? $info['civil_twilight_begin'] : null,
             'dusk' => is_int($info['civil_twilight_end']) ? $info['civil_twilight_end'] : null,
-            'len' => ($rise && $set) ? $set - $rise : null, 'az' => round($az, 1), 'el' => round($el, 1),
+            'len' => ($rise && $set) ? $set - $rise : null, 'lenDiff' => ($rise && $set && $lenY) ? ($set - $rise) - $lenY : null,
+            'noon' => is_int($info['transit']) ? $info['transit'] : null, 'polar' => $info['sunrise'] === true ? 'day' : ($info['sunrise'] === false ? 'night' : ''), 'az' => round($az, 1), 'el' => round($el, 1),
             'age' => $age, 'illum' => (int) round($illum * 100), 'phase' => $phase,
             'nextFull' => $now + (int) ($toFull * 86400), 'nextNew' => $now + (int) ($toNew * 86400),
         ];
@@ -2847,13 +2871,13 @@ class WetterPro extends IPSModule
         $add('SaharaDust', 'Saharastaub', 1, 'WPRO.Risk', $this->Feat('F_Dust'));
 
         $sm = $this->Feat('F_SunMoon');
-        $add('Sunrise', 'Sonnenaufgang', 3, '', $sm);
-        $add('Sunset', 'Sonnenuntergang', 3, '', $sm);
-        $add('DayLength', 'Tageslänge', 3, '', $sm);
-        $add('SunAzimuth', 'Sonnenazimut', 2, 'WPRO.Degree', $sm || $this->ReadPropertyBoolean('A_Shading'));
-        $add('SunElevation', 'Sonnenhöhe', 2, 'WPRO.Degree', $sm || $this->ReadPropertyBoolean('A_Shading'));
-        $add('MoonPhase', 'Mondphase', 3, '', $sm);
-        $add('MoonIllumination', 'Mondbeleuchtung', 1, 'WPRO.Percent', $sm);
+        foreach (self::SM_VARS as $k => [$nm, $ty, $prof]) {
+            $on = $sm && $this->ReadPropertyBoolean('SMV_' . $k);
+            if (in_array($k, ['SunAzimuth', 'SunElevation'])) {
+                $on = $on || $this->ReadPropertyBoolean('A_Shading');
+            }
+            $add($k, $nm, $ty, $prof, $on);
+        }
 
         $fr = $this->Feat('F_Frost');
         $add('GroundFrost', 'Bodenfrost', 1, 'WPRO.Risk', $fr);
@@ -3037,6 +3061,14 @@ class WetterPro extends IPSModule
         $this->SetIf('SunElevation', $s['el']);
         $this->SetIf('MoonPhase', $s['phase']);
         $this->SetIf('MoonIllumination', $s['illum']);
+        $this->SetIf('SunriseTime', $s['rise']);
+        $this->SetIf('SunsetTime', $s['set']);
+        $this->SetIf('DawnTime', $s['dawn']);
+        $this->SetIf('DuskTime', $s['dusk']);
+        $this->SetIf('IsDay', $s['el'] > -0.833);
+        $this->SetIf('DayLengthMinutes', $s['len'] !== null ? intdiv($s['len'], 60) : null);
+        $this->SetIf('NextFullMoon', $s['nextFull']);
+        $this->SetIf('NextNewMoon', $s['nextNew']);
 
         $w = $v['wx'];
         $this->SetIf('GroundFrost', $w['groundFrost']);
@@ -3127,6 +3159,7 @@ class WetterPro extends IPSModule
         $this->Profile('WPRO.Rain', 2, '', ' mm', 1);
         $this->Profile('WPRO.Radiation', 2, '', ' W/m²', 0);
         $this->Profile('WPRO.Lux', 2, '', ' lx', 0);
+        $this->Profile('WPRO.DayNight', 0, '', '', 0, [[0, 'Nacht', 0x1D2733], [1, 'Tag', 0xF5B700]]);
         $this->Profile('WPRO.UV', 2, '', '', 1);
         $this->Profile('WPRO.Percent', 1, '', ' %', 0);
         $this->Profile('WPRO.Km', 2, '', ' km', 1);
@@ -3784,14 +3817,7 @@ class WetterPro extends IPSModule
         $cp = strlen($html);
         if ($this->Feat('F_SunMoon')) {
             $s = $v['sun'];
-            $html .= '<div class="card"><div class="hd"><span class="lbl">Sonne &amp; Mond</span><span class="src">berechnet</span></div><div class="kv">'
-                . '<div><span class="lbl">Aufgang</span><b>' . ($s['rise'] ? date('H:i', $s['rise']) : '–') . '</b></div>'
-                . '<div><span class="lbl">Untergang</span><b>' . ($s['set'] ? date('H:i', $s['set']) : '–') . '</b></div>'
-                . '<div><span class="lbl">Tageslänge</span><b>' . ($s['len'] ? sprintf('%d h %02d', intdiv($s['len'], 3600), intdiv($s['len'] % 3600, 60)) : '–') . '</b></div>'
-                . '<div><span class="lbl">Dämmerung</span><b>' . ($s['dusk'] ? date('H:i', $s['dusk']) : '–') . '</b></div></div>'
-                . '<div style="display:flex;gap:10px;align-items:center;border-top:1px solid var(--wp-line);padding-top:8px">' . $this->MoonSvg($s['age'])
-                . '<div style="font-size:13px"><b>' . $s['phase'] . '</b> · ' . $s['illum'] . ' %<br><span class="mut">Vollmond ' . date('d.m.', $s['nextFull']) . ' · Neumond ' . date('d.m.', $s['nextNew']) . '</span></div></div>'
-                . '<div class="mut" style="font-size:11px">Sonne: Azimut ' . $this->Fmt($s['az'], 0) . '° · Höhe ' . $this->Fmt($s['el'], 0) . '°</div></div>';
+            $html .= $this->SunMoonCard($v['sun']);
         }
         $cut('home', $cp);
         // Luft & UV
@@ -5038,6 +5064,46 @@ class WetterPro extends IPSModule
             $rows['lux'][5] = true;
         }
         return [$rows, $f, $used, $useRaw ? (int) $raw['ts'] : (int) ($st['ts'] ?? 0), $st];
+    }
+
+    /** Kachel Sonne & Mond: Zeiten, Tagesbogen, Mondphase */
+    private function SunMoonCard(array $s): string
+    {
+        $t = function ($ts) {
+            return $ts ? date('H:i', $ts) : '–';
+        };
+        $len = $s['len'] !== null ? sprintf('%d h %02d min', intdiv($s['len'], 3600), intdiv($s['len'] % 3600, 60)) : ($s['polar'] == 'day' ? 'Polartag' : ($s['polar'] == 'night' ? 'Polarnacht' : '–'));
+        $diff = '';
+        if (($s['lenDiff'] ?? null) !== null) {
+            $m = (int) round($s['lenDiff'] / 60);
+            $diff = '<span class="mut" style="font-size:11px">' . ($m == 0 ? 'wie gestern' : (($m > 0 ? '+' : '−') . abs($m) . ' min zu gestern')) . '</span>';
+        }
+        // Tagesbogen: Nacht – Dämmerung – Tag – Dämmerung – Nacht über 24 h, Strich = jetzt
+        $bar = '';
+        $d0 = strtotime('today');
+        $pc = function ($ts) use ($d0) {
+            return max(0, min(100, round(($ts - $d0) / 864, 2)));
+        };
+        if ($s['rise'] && $s['set']) {
+            $dw = $s['dawn'] ?: $s['rise'];
+            $dk = $s['dusk'] ?: $s['set'];
+            $grad = 'linear-gradient(90deg,#1d2a44 0%,#1d2a44 ' . $pc($dw) . '%,#e9a35b ' . $pc($s['rise']) . '%,#ffd54f ' . min(100, $pc($s['rise']) + 4) . '%,#ffd54f ' . max(0, $pc($s['set']) - 4) . '%,#e9a35b ' . $pc($s['set']) . '%,#1d2a44 ' . $pc($dk) . '%,#1d2a44 100%)';
+            $bar = '<div style="position:relative;height:10px;border-radius:5px;background:' . $grad . '"><span title="jetzt ' . date('H:i') . '" style="position:absolute;left:' . $pc(time()) . '%;top:-4px;bottom:-4px;width:3px;margin-left:-1px;border-radius:2px;background:var(--wp-text)"></span></div>'
+                . '<div class="mut" style="display:flex;justify-content:space-between;font-size:10px;margin-top:-2px"><span>0 Uhr</span><span>12</span><span>24 Uhr</span></div>';
+        }
+        $cell = function ($lbl, $val, $sub = '') {
+            return '<div style="display:flex;flex-direction:column;gap:1px"><span class="lbl">' . $lbl . '</span><b style="font-size:17px">' . $val . '</b>' . $sub . '</div>';
+        };
+        return '<div class="card"><div class="hd"><span class="lbl">Sonne &amp; Mond</span><span class="src">berechnet</span></div>'
+            . '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 14px">'
+            . $cell('Aufgang', $t($s['rise'])) . $cell('Untergang', $t($s['set'])) . $cell('Tageslänge', $len, $diff)
+            . $cell('Dämmerung früh', $t($s['dawn'])) . $cell('Dämmerung abends', $t($s['dusk']))
+            . $cell('Höchststand', $t($s['noon'] ?? null), '<span class="mut" style="font-size:11px">' . ($s['el'] > 0 ? 'Sonne jetzt ' . $this->Fmt($s['el'], 0) . '° hoch' : 'Sonne unter dem Horizont') . '</span>')
+            . '</div>' . $bar
+            . '<div style="display:flex;gap:12px;align-items:center;border-top:1px solid var(--wp-line);padding-top:10px">' . $this->MoonSvg($s['age'], 44)
+            . '<div style="font-size:13px;display:flex;flex-direction:column;gap:2px"><span><b style="font-size:15px">' . $s['phase'] . '</b> · ' . $s['illum'] . ' % beleuchtet</span>'
+            . '<span class="mut">Vollmond ' . $this->WeekdayDe($s['nextFull']) . ' ' . date('d.m.', $s['nextFull']) . ' · Neumond ' . $this->WeekdayDe($s['nextNew']) . ' ' . date('d.m.', $s['nextNew']) . '</span></div></div>'
+            . $this->CardFoot('<div class="mut" style="font-size:10px">Berechnet aus Standort und Zeitzone · Dämmerung bürgerlich (Sonne 6° unter dem Horizont)</div>') . '</div>';
     }
 
     /** Alle Stationswerte als Liste (wie die Variablenansicht in Symcon) */
