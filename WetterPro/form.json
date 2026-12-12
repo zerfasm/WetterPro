@@ -1771,6 +1771,11 @@
               "type": "Button",
               "caption": "Stationen im Umkreis anzeigen (Name, Entfernung, Höhe, ID)",
               "onClick": "echo WPRO_ShowDwdStations($id);"
+            },
+            {
+              "type": "Button",
+              "caption": "Diagnose DWD-Stationen",
+              "onClick": "echo WPRO_DiagnoseDwdStations($id);"
             }
           ]
         },

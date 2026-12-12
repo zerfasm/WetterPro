@@ -4644,6 +4644,19 @@ class WetterPro extends IPSModule
                 $j = $get((string) $c['id']);
                 $tries++;
                 $cw = $j['weather'] ?? [];
+                $dm = ['relative_humidity' => 'hum', 'pressure_msl' => 'press', 'wind_speed_10' => 'wind', 'wind_gust_speed_10' => 'gust', 'precipitation_60' => 'rain'];
+                foreach ($need as $k) {
+                    if (($cw[$k] ?? null) === null || isset($cw['fallback_source_ids'][$k])) {
+                        $o = $this->Dwd10Min((string) $c['id'], $c['h'] ?? null);
+                        foreach ($need as $k2) {
+                            if ((($cw[$k2] ?? null) === null || isset($cw['fallback_source_ids'][$k2])) && ($o[$dm[$k2]] ?? null) !== null) {
+                                $cw[$k2] = $o[$dm[$k2]];
+                                unset($cw['fallback_source_ids'][$k2]);
+                            }
+                        }
+                        break;
+                    }
+                }
                 $got = [];
                 foreach ($need as $k) {
                     // nur echte Messwerte dieser Station, keine von Bright Sky selbst ergänzten
@@ -4705,6 +4718,7 @@ class WetterPro extends IPSModule
         }
         $all = [];
         $j = $this->HttpGetJson('https://api.brightsky.dev/sources?lat=' . $lat . '&lon=' . $lon . '&max_dist=' . ($km * 1000));
+        $diag = ['Bright Sky /sources: ' . (isset($j['sources']) ? count($j['sources']) . ' Einträge' : 'keine Antwort')];
         foreach ($j['sources'] ?? [] as $s) {
             $id = $s['dwd_station_id'] ?? null;
             if ($id === null || $id === '') {
@@ -4724,7 +4738,7 @@ class WetterPro extends IPSModule
             if (!mb_check_encoding($txt, 'UTF-8')) {
                 $txt = mb_convert_encoding($txt, 'UTF-8', 'ISO-8859-1');
             }
-            $minDate = date('Ymd', time() - 3 * 86400);
+            $minDate = date('Ymd', time() - 60 * 86400);
             foreach (preg_split('/\r?\n/', $txt) as $line) {
                 if (!preg_match('/^\s*(\d{5})\s+(\d{8})\s+(\d{8})\s+(-?\d+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(.+?)\s{2,}/', $line, $m)) {
                     continue;
@@ -4743,10 +4757,15 @@ class WetterPro extends IPSModule
                 }
             }
         }
+        $diag[] = 'DWD-Stationsliste: ' . ($txt !== '' ? 'geladen' : 'nicht erreichbar');
         $list = array_values($all);
         usort($list, function ($a, $b) {
             return $a['dist'] <=> $b['dist'];
         });
+        $diag[] = count($list) . ' aktive Stationen bis ' . $km . ' km, davon ' . count(array_filter($list, function ($x) use ($show) {
+            return $x['dist'] !== null && $x['dist'] <= $show;
+        })) . ' im Umkreis von ' . $show . ' km';
+        $this->SetBuffer('DwdDiagSearch', json_encode(['ts' => time(), 'lines' => $diag]));
         if ($fixed !== '') {
             $f = array_values(array_filter($list, function ($x) use ($fixed) {
                 return $x['id'] === $fixed;
@@ -4807,7 +4826,9 @@ class WetterPro extends IPSModule
                 . ($s['dist'] !== null ? str_pad($this->Fmt($s['dist'], 1) . ' km', 10, ' ', STR_PAD_LEFT) : '          ') . ($s['h'] !== null ? '   ' . $s['h'] . ' m' : '') . (!empty($s['fixed']) ? '   (feste Station)' : '');
         }
         $out[] = '';
-        $out[] = 'Für eine feste Vergleichsstation die ID (erste Spalte) ins Feld „Feste Station“ eintragen.';
+        $this->FetchDwdStations();
+        $out[] = '';
+        $out[] = $this->DiagnoseDwdStations();
         return implode("\n", $out);
     }
 
@@ -4824,6 +4845,7 @@ class WetterPro extends IPSModule
         }
         $want = max(1, min(5, $this->ReadPropertyInteger('DwdStationCount')));
         $out = ['_ts' => time(), 'list' => []];
+        $diag = [];
         $tries = 0;
         $cw = [];
         $get = function (string $id) use (&$cw) {
@@ -4836,15 +4858,41 @@ class WetterPro extends IPSModule
             if (isset($s['near']) && !$s['near']) {
                 continue;
             }
-            if (count($out['list']) >= $want || $tries++ >= $want + 8) {
+            if (count($out['list']) >= $want) {
+                break;
+            }
+            if ($tries++ >= $want + 12) {
+                $diag[] = 'Abbruch nach ' . ($tries - 1) . ' abgefragten Stationen';
                 break;
             }
             $j = $get((string) $s['id']);
-            if (!isset($j['weather']) || ($j['weather']['temperature'] ?? null) === null) {
+            $w = $j['weather'] ?? [];
+            $how = [];
+            if (($w['temperature'] ?? null) !== null) {
+                $how[] = 'Bright Sky';
+            }
+            // Messwerte direkt vom DWD (10-Minuten-Werte): liefert auch Stationen, die Bright Sky nicht aktuell führt
+            $o = $this->Dwd10Min((string) $s['id'], $s['h'] ?? null);
+            $map = ['temperature' => 'temp', 'relative_humidity' => 'hum', 'pressure_msl' => 'press', 'wind_speed_10' => 'wind', 'wind_gust_speed_10' => 'gust', 'precipitation_60' => 'rain'];
+            $add = [];
+            foreach ($map as $bk => $ok) {
+                if (($w[$bk] ?? null) === null && ($o[$ok] ?? null) !== null) {
+                    $w[$bk] = $o[$ok];
+                    $add[] = $ok;
+                }
+            }
+            if (count($add)) {
+                $how[] = 'DWD 10-min (' . implode(',', $add) . ')';
+                if (!isset($w['timestamp']) && isset($o['ts'])) {
+                    $w['timestamp'] = date('c', $o['ts']);
+                }
+            }
+            if (($w['temperature'] ?? null) === null) {
+                $diag[] = $s['name'] . ' (' . $s['id'] . '): verworfen – weder Bright Sky noch DWD liefern aktuelle Werte';
                 $this->SendDebug('DWD-Station', 'keine aktuellen Werte: ' . $s['id'] . ' ' . $s['name'], 0);
                 continue;
             }
-            $w = $j['weather'];
+            $diag[] = $s['name'] . ' (' . $s['id'] . '): ok über ' . implode(' + ', $how);
             // Viele kleine DWD-Stationen messen nur Temperatur und Niederschlag: fehlende Werte aus den nächstgelegenen Stationen ergänzen
             $fill = [];
             $keys = ['relative_humidity', 'pressure_msl', 'wind_speed_10', 'wind_gust_speed_10', 'precipitation_60'];
@@ -4859,6 +4907,117 @@ class WetterPro extends IPSModule
                 'rain' => $w['precipitation_60'] ?? null, 'icon' => $w['icon'] ?? null, 'cloud' => $w['cloud_cover'] ?? null];
         }
         $this->SetBuffer('DwdStations', json_encode($out));
+        $this->SetBuffer('DwdDiagFetch', json_encode(['ts' => time(), 'want' => $want, 'shown' => count($out['list']), 'lines' => $diag]));
+    }
+
+    /** Letzte 10-Minuten-Messwerte einer DWD-Station aus Open Data (Temperatur/Feuchte/Druck, Wind, Böen, Niederschlag) */
+    private function Dwd10Min(string $id, $height): array
+    {
+        if (!class_exists('ZipArchive') || !preg_match('/^\d{5}$/', $id)) {
+            return [];
+        }
+        $cache = json_decode($this->GetBuffer('Dwd10_' . $id), true);
+        if (is_array($cache) && time() - ($cache['_ts'] ?? 0) < 600) {
+            return $cache;
+        }
+        $base = 'https://opendata.dwd.de/climate_environment/CDC/observations_germany/climate/10_minutes/';
+        $files = ['air_temperature/now/10minutenwerte_TU_' . $id . '_now.zip', 'wind/now/10minutenwerte_wind_' . $id . '_now.zip',
+            'extreme_wind/now/10minutenwerte_extrema_wind_' . $id . '_now.zip', 'precipitation/now/10minutenwerte_nieder_' . $id . '_now.zip'];
+        $o = ['_ts' => time()];
+        $rows = [];
+        foreach ($files as $f) {
+            $bin = $this->HttpGetText($base . $f, 8);
+            if ($bin === '' || substr($bin, 0, 2) !== 'PK') {
+                continue;
+            }
+            $tmp = tempnam(sys_get_temp_dir(), 'wpro');
+            file_put_contents($tmp, $bin);
+            $zip = new ZipArchive();
+            if ($zip->open($tmp) === true) {
+                for ($i = 0; $i < $zip->numFiles; $i++) {
+                    $n = $zip->getNameIndex($i);
+                    if (stripos($n, 'produkt') === 0) {
+                        $rows[] = (string) $zip->getFromIndex($i);
+                    }
+                }
+                $zip->close();
+            }
+            @unlink($tmp);
+        }
+        $last = function (string $csv, array $cols) {
+            $lines = preg_split('/\r?\n/', trim($csv));
+            $head = array_map('trim', explode(';', array_shift($lines)));
+            $res = [];
+            $rain = [];
+            for ($i = count($lines) - 1; $i >= 0 && $i >= count($lines) - 12; $i--) {
+                $v = array_map('trim', explode(';', $lines[$i]));
+                $r = @array_combine($head, array_slice(array_pad($v, count($head), ''), 0, count($head)));
+                if (!$r) {
+                    continue;
+                }
+                if (isset($r['RWS_10']) && count($rain) < 6 && (float) $r['RWS_10'] > -999) {
+                    $rain[] = (float) $r['RWS_10'];
+                }
+                foreach ($cols as $c) {
+                    if (!isset($res[$c]) && isset($r[$c]) && is_numeric($r[$c]) && (float) $r[$c] > -999) {
+                        $res[$c] = (float) $r[$c];
+                        $res['_ts_' . $c] = DateTime::createFromFormat('YmdHi', $r['MESS_DATUM'], new DateTimeZone('UTC'));
+                    }
+                }
+            }
+            if (count($rain)) {
+                $res['RAIN60'] = array_sum($rain);
+            }
+            return $res;
+        };
+        foreach ($rows as $csv) {
+            $v = $last($csv, ['TT_10', 'RF_10', 'PP_10', 'FF_10', 'FX_10']);
+            if (isset($v['TT_10'])) {
+                $o['temp'] = $v['TT_10'];
+                $o['ts'] = $v['_ts_TT_10'] ? $v['_ts_TT_10']->getTimestamp() : null;
+            }
+            if (isset($v['RF_10'])) {
+                $o['hum'] = $v['RF_10'];
+            }
+            if (isset($v['PP_10']) && $v['PP_10'] > 500) {
+                $h = (float) ($height ?? 0);
+                $t = (float) ($v['TT_10'] ?? 10);
+                $o['press'] = round($v['PP_10'] * pow(1 - (0.0065 * $h) / ($t + 0.0065 * $h + 273.15), -5.257), 1);
+            }
+            if (isset($v['FF_10'])) {
+                $o['wind'] = round($v['FF_10'] * 3.6, 1);
+            }
+            if (isset($v['FX_10'])) {
+                $o['gust'] = round($v['FX_10'] * 3.6, 1);
+            }
+            if (isset($v['RAIN60'])) {
+                $o['rain'] = round($v['RAIN60'], 1);
+            }
+        }
+        // zu alte Werte (Station ausgefallen) nicht verwenden
+        if (isset($o['ts']) && time() - $o['ts'] > 3 * 3600) {
+            $o = ['_ts' => time()];
+        }
+        $this->SetBuffer('Dwd10_' . $id, json_encode($o));
+        return $o;
+    }
+
+    /** Diagnose: wie viele DWD-Stationen gefunden, abgefragt, verworfen – und warum */
+    public function DiagnoseDwdStations(): string
+    {
+        $a = json_decode($this->GetBuffer('DwdDiagSearch'), true);
+        $b = json_decode($this->GetBuffer('DwdDiagFetch'), true);
+        $out = ['Einstellung: Anzahl ' . $this->ReadPropertyInteger('DwdStationCount') . ', Umkreis ' . $this->ReadPropertyInteger('DwdStationRadius') . ' km', ''];
+        $out[] = 'Suche' . (isset($a['ts']) ? ' (' . date('d.m. H:i', $a['ts']) . ')' : ' – noch nicht gelaufen (Knopf „Stationen im Umkreis anzeigen“)') . ':';
+        foreach ($a['lines'] ?? [] as $l) {
+            $out[] = '  ' . $l;
+        }
+        $out[] = '';
+        $out[] = 'Abruf der Messwerte' . (isset($b['ts']) ? ' (' . date('d.m. H:i', $b['ts']) . '): ' . $b['shown'] . ' von ' . $b['want'] . ' angezeigt' : ' – noch nicht gelaufen (alle 10 Minuten)') . ':';
+        foreach ($b['lines'] ?? [] as $l) {
+            $out[] = '  ' . $l;
+        }
+        return implode("\n", $out);
     }
 
     private function DwdView(): array
