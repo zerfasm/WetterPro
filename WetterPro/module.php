@@ -150,6 +150,15 @@ class WetterPro extends IPSModule
         $this->RegisterPropertyString('DwdFilmURL', '');
         $this->RegisterPropertyString('DwdWxRegion', 'auto');
         $this->RegisterPropertyString('WarnMapRegion', 'auto');
+        $this->RegisterPropertyFloat('FilmMarkX', 0);
+        $this->RegisterPropertyFloat('FilmMarkY', 0);
+        $this->RegisterPropertyFloat('WxMarkX', 0);
+        $this->RegisterPropertyFloat('WxMarkY', 0);
+        $this->RegisterPropertyBoolean('MarkHelper', false);
+        $this->RegisterPropertyFloat('FilmDeMarkX', 0);
+        $this->RegisterPropertyFloat('FilmDeMarkY', 0);
+        $this->RegisterPropertyFloat('WxDeMarkX', 0);
+        $this->RegisterPropertyFloat('WxDeMarkY', 0);
         $this->RegisterPropertyString('DwdWxURL', '');
         $this->RegisterPropertyString('WarnMapMode', 'wms');
         $this->RegisterPropertyInteger('WarnMapKm', 250);
@@ -165,6 +174,9 @@ class WetterPro extends IPSModule
         $this->RegisterAttributeInteger('DisplayDays', 0);
         $this->RegisterAttributeString('HourDay', '');
         $this->RegisterAttributeInteger('RadarZoom', -1);
+        $this->RegisterAttributeInteger('FilmView', -1);
+        $this->RegisterAttributeInteger('WxView', -1);
+        $this->RegisterAttributeInteger('WarnView', -1);
         $this->RegisterAttributeString('LastTheme', '');
         $this->RegisterAttributeString('NetatmoToken', '{}');
         $this->RegisterAttributeString('FcLog', '{}');
@@ -242,6 +254,15 @@ class WetterPro extends IPSModule
             case 'RadarZoom':
                 $this->WriteAttributeInteger('RadarZoom', max(0, min(2, (int) $Value)));
                 $this->FetchModelGrid();
+                $this->Refresh(false);
+                break;
+            case 'FilmView':
+            case 'WxView':
+                $this->WriteAttributeInteger($Ident, max(0, min(1, (int) $Value)));
+                $this->Refresh(false);
+                break;
+            case 'WarnView':
+                $this->WriteAttributeInteger('WarnView', max(0, min(4, (int) $Value)));
                 $this->Refresh(false);
                 break;
             case 'HourDay':
@@ -421,7 +442,7 @@ class WetterPro extends IPSModule
         // Bedienknöpfe der HTML-Box (WebFront / Kachel ohne HTML-SDK)
         if (isset($p['wpro_action'])) {
             $action = (string) $p['wpro_action'];
-            if (in_array($action, ['Design', 'DisplayDays', 'HourDay', 'RadarZoom']) && isset($p['value']) && is_numeric($p['value'])) {
+            if (in_array($action, ['Design', 'DisplayDays', 'HourDay', 'RadarZoom', 'FilmView', 'WxView', 'WarnView']) && isset($p['value']) && is_numeric($p['value'])) {
                 $this->RequestAction($action, (int) $p['value']);
                 echo 'OK';
             } else {
@@ -3237,9 +3258,9 @@ class WetterPro extends IPSModule
             . '.wp .dst{display:grid;grid-template-columns:minmax(0,1.5fr) 52px minmax(0,1fr) minmax(0,1fr);gap:6px;align-items:center;font-size:12px;line-height:1.25;padding:4px 0;border-top:1px solid var(--wp-line)}.wp .dst.own{border-top:0;background:var(--wp-card2);border-radius:8px;padding:6px 8px}.wp .dst>b{text-align:right}'
             . '.wp .hist{display:grid;grid-template-columns:40px minmax(0,1fr) auto auto;gap:10px;align-items:center;font-size:13px;padding:4px 0;border-top:1px solid var(--wp-line)}.wp .hist img,.wp .hist svg{width:34px!important;height:34px!important;margin:0!important}'
             . '.wp .bio{display:grid;gap:6px 10px;font-size:13px;align-items:baseline}'
-            . '.wp .sec{display:flex;flex-direction:column;gap:8px;min-width:0}.wp .sech{font-size:13px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--wp-mut);display:flex;align-items:center;gap:10px;margin-top:6px}.wp .sech:after{content:"";flex:1;height:1px;background:var(--wp-line)}'
-            . '.wp .pair{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}@media (min-width:1400px){.wp .pair{grid-template-columns:repeat(auto-fit,minmax(0,1fr))}.wp .sec.wide>.grid{grid-template-columns:repeat(4,minmax(0,1fr))}.wp .sec.wide>.grid>.w3{grid-column:span 3}.wp .sec.wide>.grid>.w2{grid-column:span 2}}'
-            . '.wp .rsat{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}.wp .rsat.tri{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}.wp .dimg{position:relative;border-radius:12px;overflow:hidden;background:#0b1118;display:flex;align-items:center;justify-content:center}.wp .dimg img{width:100%;height:auto;display:block}.wp .dimg .fail{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;color:#9fb0c2;font-size:12px;padding:16px}'
+            . '.wp .grid>.rcard{grid-column:1/-1}.wp .sec{display:flex;flex-direction:column;gap:8px;min-width:0}.wp .sech{font-size:13px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--wp-mut);display:flex;align-items:center;gap:10px;margin-top:6px}.wp .sech:after{content:"";flex:1;height:1px;background:var(--wp-line)}'
+            . '.wp .pair{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}@media (min-width:1400px){.wp .pair{grid-template-columns:repeat(auto-fit,minmax(0,1fr))}.wp .sec.wide>.grid{grid-template-columns:minmax(0,2.8fr) minmax(0,1.2fr)}.wp .sec.wide>.grid>.rcard{grid-column:auto}.wp .sec.wide>.grid>.rcard.w2{grid-column:span 2}.wp .sec.wide>.grid>.w2{grid-column:span 2}}'
+            . '.wp .rsat{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}.wp .rsat.tri{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}.wp .dimg{position:relative;border-radius:12px;overflow:hidden;background:var(--wp-card2);display:flex;align-items:center;justify-content:center;aspect-ratio:5/4}.wp .dwrap{position:relative;height:100%;max-width:100%;display:flex}.wp .dwrap img{height:100%;width:auto;max-width:100%;object-fit:contain;display:block}.wp .dimg.nat{aspect-ratio:auto;min-height:120px}.wp .dimg.nat .dwrap{height:auto;width:100%}.wp .dimg.nat img{width:100%;height:auto}.wp .dimg .fail{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;color:#9fb0c2;font-size:12px;padding:16px}'
             . '.wp .wlg{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:11px}.wp .wlg i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:4px;vertical-align:-2px}.wp .rsat.one>.card{max-width:1100px;width:100%;justify-self:center}'
             . '@media (min-width:900px){.wp .rsat.eq{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}'
             . '@media (min-width:1400px){.wp .rsat.map{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}.wp .rsat.map .rgrid{grid-template-columns:minmax(0,1.6fr) minmax(220px,1fr)}}'
@@ -3381,7 +3402,7 @@ class WetterPro extends IPSModule
         // Karten und Bilder nach Themen sammeln, dann gruppiert ausgeben
         $bk = ['radar' => [], 'sat' => [], 'warn' => [], 'stations' => [], 'health' => [], 'home' => []];
         if ($hasRadar && in_array($style, ['dwdmap', 'both'])) {
-            $bk['radar'][] = str_replace('<div class="card"><div class="hd"><span class="lbl">Regenradar · DWD', '<div class="card w3"><div class="hd"><span class="lbl">Regenradar · DWD', $this->RadarDwdCard($v));
+            $bk['radar'][] = str_replace('<div class="card"><div class="hd"><span class="lbl">Regenradar · DWD', '<div class="card rcard' . ($this->Feat('F_DwdFilm') ? '' : ' w2') . '"><div class="hd"><span class="lbl">Regenradar · DWD', $this->RadarDwdCard($v));
         }
         if ($this->Feat('F_DwdFilm')) {
             $bk['radar'][] = $this->DwdFilmCard();
@@ -4402,7 +4423,7 @@ class WetterPro extends IPSModule
     /** Bundesland-Kürzel der DWD-Bilder: aus dem Formular oder grob aus dem Standort (nächster Bezugspunkt) */
     private function DwdRegion(string $prop = 'DwdImgRegion'): string
     {
-        $r = $this->ReadPropertyString($prop);
+        $r = $prop == '__auto' ? 'auto' : $this->ReadPropertyString($prop);
         if ($r !== '' && $r != 'auto' && isset(self::DWD_REGIONS[$r])) {
             return $r;
         }
@@ -4431,37 +4452,78 @@ class WetterPro extends IPSModule
     }
 
     /** Bild vom DWD mit Ersatzbild und Hinweis, falls beides nicht lädt */
-    private function DwdImg(string $url, string $alt, string $fallback, string $title): string
+    private function DwdImg(string $url, string $alt, string $fallback, string $title, string $mark = '', bool $natural = false): string
     {
+        // Standortpunkt auf dem fertigen Bild: Lage in % aus dem Formular (der DWD veröffentlicht die Kartenausdehnung nicht)
+        $mx = $mark !== '' ? $this->ReadPropertyFloat($mark . 'MarkX') : 0;
+        $my = $mark !== '' ? $this->ReadPropertyFloat($mark . 'MarkY') : 0;
+        $dot = ($mx > 0 && $my > 0) ? '<span style="position:absolute;left:' . round($mx, 2) . '%;top:' . round($my, 2) . '%;width:14px;height:14px;margin:-7px;border-radius:50%;background:#e53935;border:3px solid #fff;box-shadow:0 0 0 1px #1d2733;pointer-events:none"></span>' : '';
+        $help = '';
+        $click = '';
+        if ($mark !== '' && $this->ReadPropertyBoolean('MarkHelper')) {
+            // Einrichthilfe: Klick ins Bild zeigt die Werte für das Formular
+            $click = ' style="cursor:crosshair" onclick="var r=this.getBoundingClientRect(),x=((event.clientX-r.left)/r.width*100).toFixed(1),y=((event.clientY-r.top)/r.height*100).toFixed(1);var h=this.parentNode.querySelector(\'.mh\');h.textContent=\'X \'+x.replace(\'.\',\',\')+\' % · Y \'+y.replace(\'.\',\',\')+\' % → ins Formular eintragen\';"';
+            $help = '<span class="mh" style="position:absolute;left:8px;top:8px;background:rgba(0,0,0,.7);color:#fff;font-size:12px;padding:3px 8px;border-radius:6px;pointer-events:none">Einrichthilfe: auf deinen Standort tippen</span>';
+        }
         $t = intdiv(time(), 300);
         $url .= (strpos($url, '?') === false ? '?' : '&amp;') . 't=' . $t;
         $fb = $fallback !== '' ? $fallback . (strpos($fallback, '?') === false ? '?' : '&amp;') . 't=' . $t : '';
-        return '<div class="dimg"><img src="' . $url . '" alt="' . htmlspecialchars($title) . '" loading="lazy"' . ($fb !== '' ? ' data-alt="' . $fb . '"' : '')
-            . ' onerror="if(this.dataset.alt&amp;&amp;!this.dataset.r){this.dataset.r=1;this.src=this.dataset.alt;}else{this.style.display=\'none\';this.nextSibling.style.display=\'flex\';}">'
-            . '<span class="fail">' . htmlspecialchars($alt) . '</span></div>';
+        return '<div class="dimg' . ($natural ? ' nat' : '') . '"><div class="dwrap"><img src="' . $url . '" alt="' . htmlspecialchars($title) . '" loading="lazy"' . $click . ($fb !== '' ? ' data-alt="' . $fb . '"' : '')
+            . ' onerror="if(this.dataset.alt&amp;&amp;!this.dataset.r){this.dataset.r=1;this.src=this.dataset.alt;}else{this.style.display=\'none\';this.parentNode.nextSibling.style.display=\'flex\';}">'
+            . $dot . $help . '</div><span class="fail">' . htmlspecialchars($alt) . '</span></div>';
+    }
+
+    /** Knöpfe zum Umschalten direkt in der Kachel */
+    private function ViewButtons(string $action, array $opts, int $sel): string
+    {
+        $b = '';
+        foreach ($opts as $k => $l) {
+            $b .= '<button class="' . ($k == $sel ? 'on' : '') . '" onclick="' . $this->ClickJs($action, $k) . '">' . $l . '</button>';
+        }
+        return '<div style="display:flex;gap:6px;flex-wrap:wrap">' . $b . '</div>';
+    }
+
+    /** Ansicht 0 = Bundesland (aus Formular bzw. Standort), 1 = Deutschland; liefert [Region, Ansicht] */
+    private function ImgView(string $attr, string $prop): array
+    {
+        $cfg = $this->DwdRegion($prop);
+        $view = $attr === '' ? 0 : $this->ReadAttributeInteger($attr);
+        if ($attr !== '' && $view < 0) {
+            $view = $cfg == 'brd' ? 1 : 0;
+        }
+        if ($view == 1) {
+            return ['brd', 1];
+        }
+        if ($cfg == 'brd') {
+            // Formular steht auf Deutschland: Bundesland aus dem Standort
+            $cfg = $this->DwdRegion('__auto');
+        }
+        return [$cfg, 0];
     }
 
     /** Radarfilm des DWD (fertige Animation als GIF, läuft ohne Skript) */
     private function DwdFilmCard(): string
     {
-        $reg = $this->DwdRegion();
-        $own = trim($this->ReadPropertyString('DwdFilmURL'));
+        [$reg, $view] = $this->ImgView('FilmView', 'DwdImgRegion');
+        $own = $view == 0 ? trim($this->ReadPropertyString('DwdFilmURL')) : '';
         $url = $own !== '' ? htmlspecialchars($own) : 'https://www.dwd.de/DWD/wetter/radar/radfilm_' . $reg . '_akt.gif';
         $fb = 'https://www.dwd.de/DWD/wetter/radar/rad_' . $reg . '_akt.jpg';
         return '<div class="card"><div class="hd"><span class="lbl">Radarfilm · DWD</span><span class="src">' . htmlspecialchars(self::DWD_REGIONS[$reg] ?? $reg) . ' · letzte 2 h</span></div>'
-            . $this->DwdImg($url, 'Radarfilm vom DWD nicht erreichbar. Im Formular eine andere Region oder eine eigene Bildadresse eintragen.', $fb, 'DWD-Radarfilm')
+            . $this->DwdImg($url, 'Radarfilm vom DWD nicht erreichbar. Im Formular eine andere Region oder eine eigene Bildadresse eintragen.', $fb, 'DWD-Radarfilm', $view == 1 ? 'FilmDe' : 'Film', true)
+            . $this->ViewButtons('FilmView', [0 => htmlspecialchars(self::DWD_REGIONS[$view == 0 ? $reg : $this->ImgView('', 'DwdImgRegion')[0]] ?? 'Bundesland'), 1 => 'Deutschland'], $view)
             . '<div class="mut" style="font-size:10px">Quelle: Deutscher Wetterdienst</div></div>';
     }
 
     /** Wetterkarte "aktuelles Wetter" des DWD (Temperaturen, Wetter, Warnsymbole) */
     private function DwdWxCard(): string
     {
-        $reg = $this->DwdRegion('DwdWxRegion');
-        $own = trim($this->ReadPropertyString('DwdWxURL'));
+        [$reg, $view] = $this->ImgView('WxView', 'DwdWxRegion');
+        $own = $view == 0 ? trim($this->ReadPropertyString('DwdWxURL')) : '';
         $url = $own !== '' ? htmlspecialchars($own) : 'https://www.dwd.de/DWD/wetter/aktuell/deutschland/bilder/wx_' . $reg . '_akt.jpg';
         $fb = $reg != 'brd' && $own === '' ? 'https://www.dwd.de/DWD/wetter/aktuell/deutschland/bilder/wx_brd_akt.jpg' : '';
         return '<div class="card"><div class="hd"><span class="lbl">Wetter aktuell · DWD</span><span class="src">' . htmlspecialchars(self::DWD_REGIONS[$reg] ?? $reg) . ' · Temperaturen</span></div>'
-            . $this->DwdImg($url, 'Wetterkarte vom DWD nicht erreichbar.', $fb, 'DWD-Wetterkarte')
+            . $this->DwdImg($url, 'Wetterkarte vom DWD nicht erreichbar.', $fb, 'DWD-Wetterkarte', $view == 1 ? 'WxDe' : 'Wx')
+            . $this->ViewButtons('WxView', [0 => htmlspecialchars(self::DWD_REGIONS[$view == 0 ? $reg : $this->ImgView('', 'DwdWxRegion')[0]] ?? 'Bundesland'), 1 => 'Deutschland'], $view)
             . '<div class="mut" style="font-size:10px">Quelle: Deutscher Wetterdienst</div></div>';
     }
 
@@ -4471,6 +4533,25 @@ class WetterPro extends IPSModule
         $mode = $this->ReadPropertyString('WarnMapMode');
         $reg = $this->DwdRegion('WarnMapRegion');
         $own = trim($this->ReadPropertyString('WarnMapURL'));
+        $kmForm = max(10, min(900, $this->ReadPropertyInteger('WarnMapKm')));
+        // Ansicht in der Kachel: 0/1/2 = Karte 30/100/250 km, 3 = Bild Bundesland, 4 = Bild Deutschland, -1 = wie im Formular
+        $view = $this->ReadAttributeInteger('WarnView');
+        $stages = [0 => 30, 1 => 100, 2 => 250];
+        if ($view >= 0) {
+            $own = '';
+            $mode = $view >= 3 ? 'png' : 'wms';
+            $kmForm = $stages[$view] ?? $kmForm;
+            if ($view == 4) {
+                $reg = 'brd';
+            } elseif ($view == 3 && $reg == 'brd') {
+                $reg = $this->DwdRegion('__auto');
+            }
+            $sel = $view;
+        } else {
+            $sel = ($own !== '' || $mode == 'png') ? ($reg == 'brd' ? 4 : 3) : (int) (array_search($kmForm, $stages) === false ? -1 : array_search($kmForm, $stages));
+        }
+        $landName = self::DWD_REGIONS[$reg != 'brd' ? $reg : $this->DwdRegion('__auto')] ?? 'Bundesland';
+        $btn = $this->ViewButtons('WarnView', [0 => '30 km', 1 => '100 km', 2 => '250 km', 3 => htmlspecialchars($landName), 4 => 'Deutschland'], $sel);
         $n = count($v['alerts']['list'] ?? []);
         $head = '<div class="card"><div class="hd"><span class="lbl">Unwetterkarte · DWD</span><span class="src">' . ($n > 0 ? $n . ' Warnung' . ($n > 1 ? 'en' : '') . ' für dich' : 'keine Warnung für dich') . '</span></div>';
         $legend = '<div class="wlg"><span><i style="background:#ffff00"></i>Wetterwarnung</span><span><i style="background:#ff9900"></i>markantes Wetter</span><span><i style="background:#ff0000"></i>Unwetter</span><span><i style="background:#ad0000"></i>extremes Unwetter</span><span><i style="background:#cc99ff"></i>Hitze</span></div>';
@@ -4478,14 +4559,14 @@ class WetterPro extends IPSModule
             $code = $reg == 'brd' ? 'de' : $reg;
             $url = $own !== '' ? htmlspecialchars($own) : 'https://www.dwd.de/DWD/warnungen/warnapp_gemeinden/json/warnungen_gemeinde_map_' . $code . '.png';
             return $head . $this->DwdImg($url, 'Warnkarte vom DWD nicht erreichbar.', $code != 'de' ? 'https://www.dwd.de/DWD/warnungen/warnapp_gemeinden/json/warnungen_gemeinde_map_de.png' : '', 'DWD-Warnkarte')
-                . $legend . '<div class="mut" style="font-size:10px">Quelle: Deutscher Wetterdienst</div></div>';
+                . $legend . $btn . '<div class="mut" style="font-size:10px">Quelle: Deutscher Wetterdienst</div></div>';
         }
         // Karte um den Standort: Warnungen der Gemeinden (Ersatz: Landkreise) über basemap.de grau
         $ll = $this->GetLatLon() ?? [51.16, 10.45];
         $R = 6378137.0;
         $W = 1000;
-        $H = 750;
-        $km = max(10, min(900, $this->ReadPropertyInteger('WarnMapKm')));
+        $H = 800;
+        $km = $kmForm;
         $res = $km * 1000 / cos(deg2rad($ll[0])) / $W;
         $cx = $R * deg2rad($ll[1]);
         $cy = $R * log(tan(M_PI / 4 + deg2rad($ll[0]) / 2));
@@ -4493,13 +4574,13 @@ class WetterPro extends IPSModule
         $base = 'https://sgx.geodatenzentrum.de/wms_basemapde?SERVICE=WMS&amp;VERSION=1.3.0&amp;REQUEST=GetMap&amp;STYLES=&amp;FORMAT=image/png&amp;CRS=EPSG:3857&amp;BBOX=' . $bb . '&amp;WIDTH=' . $W . '&amp;HEIGHT=' . $H . '&amp;LAYERS=';
         $wms = 'https://maps.dwd.de/geoserver/dwd/wms?service=WMS&amp;version=1.3.0&amp;request=GetMap&amp;styles=&amp;format=image/png&amp;transparent=true&amp;crs=EPSG:3857&amp;bbox=' . $bb . '&amp;width=' . $W . '&amp;height=' . $H . '&amp;t=' . intdiv(time(), 300) . '&amp;layers=';
         $dark = !$this->lightTheme;
-        return $head . '<div style="position:relative;border-radius:12px;overflow:hidden;aspect-ratio:4/3;background:#e8e4dc">'
+        return $head . '<div style="position:relative;border-radius:12px;overflow:hidden;aspect-ratio:5/4;background:#e8e4dc">'
             . '<img src="' . $base . 'de_basemapde_web_raster_grau" data-alt="' . $base . 'de_basemapde_web_raster_farbe" onerror="if(!this.dataset.r){this.dataset.r=1;this.src=this.dataset.alt;}" alt="" style="position:absolute;inset:0;width:100%;height:100%;' . ($dark ? 'filter:invert(1) hue-rotate(180deg) brightness(.85)' : '') . '">'
             . '<img src="' . $wms . 'dwd:Warnungen_Gemeinden" data-alt="' . $wms . 'dwd:Warnungen_Landkreise" onerror="if(!this.dataset.r){this.dataset.r=1;this.src=this.dataset.alt;}else{this.style.display=\'none\';}" alt="Warnungen" style="position:absolute;inset:0;width:100%;height:100%;opacity:.7">'
             . '<img src="' . $wms . 'dwd:Warngebiete_Kreise" onerror="this.style.display=\'none\'" alt="" style="position:absolute;inset:0;width:100%;height:100%;opacity:.5">'
             . '<span style="position:absolute;left:50%;top:50%;width:14px;height:14px;margin:-7px;border-radius:50%;background:#2f7fd8;border:3px solid #fff;box-shadow:0 0 0 1px #1d2733"></span>'
             . '<span style="position:absolute;left:8px;bottom:8px;background:rgba(0,0,0,.6);color:#fff;font-size:11px;padding:2px 8px;border-radius:6px">' . $km . ' km Ausschnitt · ' . date('H:i') . '</span></div>'
-            . $legend . '<div class="mut" style="font-size:10px">Warnungen © Deutscher Wetterdienst · Karte © GeoBasis-DE / BKG (basemap.de)</div></div>';
+            . $legend . $btn . '<div class="mut" style="font-size:10px">Warnungen © Deutscher Wetterdienst · Karte © GeoBasis-DE / BKG (basemap.de)</div></div>';
     }
 
     /** Satellitenbild des DWD (Meteosat, Tag sichtbar / Nacht Infrarot) mit Ländergrenzen */
@@ -4514,7 +4595,7 @@ class WetterPro extends IPSModule
         $clon = $fixed ? 10.0 : $ll[1];
         $km = [0 => 900, 1 => 2600, 2 => 350, 3 => 1000][$area] ?? 900;
         $W = 1000;
-        $H = 625;
+        $H = 800;
         $res = $km * 1000 / cos(deg2rad($clat)) / $W;
         $cx = $R * deg2rad($clon);
         $cy = $R * log(tan(M_PI / 4 + deg2rad($clat) / 2));
@@ -4525,7 +4606,7 @@ class WetterPro extends IPSModule
             . '&amp;layers=' . urlencode($this->ReadPropertyString('SatelliteLayer') ?: 'dwd:Satellite_meteosat_1km_euat_rgb_day_hrv_and_night_ir108_3h') . ',dwd:Laender'
             . '&amp;crs=EPSG:3857&amp;bbox=' . implode(',', $bbox) . '&amp;width=' . $W . '&amp;height=' . $H . '&amp;t=' . intdiv(time(), 900);
         return '<div class="card sat"><div class="hd"><span class="lbl">Satellitenbild · DWD</span><span class="src">Meteosat · tagsüber sichtbar, nachts Infrarot</span></div>'
-            . '<div style="position:relative;border-radius:12px;overflow:hidden;aspect-ratio:16/10;background:#0b1118"><img src="' . $url . '" alt="Satellitenbild" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block">'
+            . '<div style="position:relative;border-radius:12px;overflow:hidden;aspect-ratio:5/4;background:#0b1118"><img src="' . $url . '" alt="Satellitenbild" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block">'
             . '<span style="position:absolute;left:' . $hx . '%;top:' . $hy . '%;width:14px;height:14px;margin:-7px;border-radius:50%;background:#e53935;border:3px solid #fff"></span></div>'
             . '<div class="mut" style="font-size:10px">© Deutscher Wetterdienst, EUMETSAT</div></div>';
     }

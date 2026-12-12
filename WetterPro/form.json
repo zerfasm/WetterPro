@@ -1927,6 +1927,101 @@
           "items": [
             {
               "type": "CheckBox",
+              "name": "MarkHelper",
+              "caption": "Einrichthilfe: Tippen ins Bild zeigt die Werte für den Standortpunkt"
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "FilmMarkX",
+              "caption": "Radarfilm Punkt X",
+              "suffix": "%",
+              "digits": 1,
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "FilmMarkY",
+              "caption": "Y",
+              "suffix": "%",
+              "digits": 1,
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "WxMarkX",
+              "caption": "Wetter aktuell Punkt X",
+              "suffix": "%",
+              "digits": 1,
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "WxMarkY",
+              "caption": "Y",
+              "suffix": "%",
+              "digits": 1,
+              "minimum": 0,
+              "maximum": 100
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Label",
+              "caption": "Punkt auf den Deutschland-Bildern:"
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "FilmDeMarkX",
+              "caption": "Radarfilm X",
+              "suffix": "%",
+              "digits": 1,
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "FilmDeMarkY",
+              "caption": "Y",
+              "suffix": "%",
+              "digits": 1,
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "WxDeMarkX",
+              "caption": "Wetter aktuell X",
+              "suffix": "%",
+              "digits": 1,
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "WxDeMarkY",
+              "caption": "Y",
+              "suffix": "%",
+              "digits": 1,
+              "minimum": 0,
+              "maximum": 100
+            }
+          ]
+        },
+        {
+          "type": "Label",
+          "caption": "Standortpunkt: 0 = aus. Der DWD veröffentlicht die Kartenausdehnung seiner fertigen Bilder nicht, deshalb wird die Lage einmal per Einrichthilfe bestimmt (je einmal für das Bundesland- und das Deutschland-Bild; Bundesland und Deutschland lassen sich in der Kachel umschalten)."
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
               "name": "F_DwdWarnMap",
               "caption": "DWD-Unwetterkarte"
             },
