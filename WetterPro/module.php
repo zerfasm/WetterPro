@@ -185,6 +185,8 @@ class WetterPro extends IPSModule
         $this->RegisterAttributeInteger('SatView', -1);
         $this->RegisterAttributeInteger('WarnBase', -1);
         $this->RegisterAttributeString('HookLog', '[]');
+        $this->RegisterAttributeString('HookSeenKey', '');
+        $this->RegisterAttributeString('HookLastCfg', '');
         $this->RegisterAttributeString('LastTheme', '');
         $this->RegisterAttributeString('NetatmoToken', '{}');
         $this->RegisterAttributeString('FcLog', '{}');
@@ -213,6 +215,13 @@ class WetterPro extends IPSModule
         if ($this->ReadAttributeString('LastTheme') !== $theme) {
             $this->SetValue('Design', ['dark' => 0, 'light' => 1, 'auto' => 2][$theme] ?? 0);
             $this->WriteAttributeString('LastTheme', $theme);
+        }
+
+        // Änderungen am Stationsempfang im Empfangs-Log vermerken, damit alte Einträge nicht verwirren
+        $cfg = $this->ReadPropertyString('StationMode') . '|' . (trim($this->ReadPropertyString('HookKey')) !== '' ? 'Schlüssel gesetzt' : 'kein Schlüssel') . '|' . ($this->ReadPropertyBoolean('HookLocalOnly') ? 'nur Heimnetz' : 'alle');
+        if ($this->ReadAttributeString('HookLastCfg') !== $cfg) {
+            $this->WriteAttributeString('HookLastCfg', $cfg);
+            $this->HookLog('', '— Einstellungen übernommen: ' . str_replace('|', ', ', $cfg) . ' (Einträge darunter sind älter) —');
         }
 
         // WebHook immer registrieren: Station (Ecowitt/WU) und Bedienknöpfe im HTML-Box-Modus
@@ -470,6 +479,24 @@ class WetterPro extends IPSModule
         $this->WriteAttributeString('HookLog', json_encode(array_slice($log, 0, 15)));
     }
 
+    /** Übernimmt den zuletzt von der Station gesendeten Schlüssel ins Formular */
+    public function AdoptHookKey(): string
+    {
+        $k = $this->ReadAttributeString('HookSeenKey');
+        if ($k === '') {
+            return 'Die Station hat noch keinen Schlüssel gesendet. Erst Daten senden lassen (Empfangs-Log prüfen), dann erneut drücken.';
+        }
+        IPS_SetProperty($this->InstanceID, 'HookKey', $k);
+        IPS_ApplyChanges($this->InstanceID);
+        return 'Schlüssel der Station übernommen (' . substr($k, 0, 6) . '…). Ab jetzt werden nur noch Daten mit diesem Schlüssel angenommen.';
+    }
+
+    public function ClearHookLog(): string
+    {
+        $this->WriteAttributeString('HookLog', '[]');
+        return 'Empfangs-Log geleert.';
+    }
+
     public function ShowHookLog(): string
     {
         $out = ['Adresse für die Station: http://<IP des Symcon-Servers>:3777/hook/wetterpro' . $this->InstanceID,
@@ -480,7 +507,7 @@ class WetterPro extends IPSModule
             $out[] = 'Noch keine Anfrage angekommen. Die Station erreicht den Symcon-Server nicht: IP, Port 3777, Pfad und „HTTP“ (nicht HTTPS) in der App prüfen.';
         }
         foreach ($log as [$t, $ip, $txt]) {
-            $out[] = date('d.m. H:i:s', (int) $t) . '  ' . $ip . '  ' . $txt;
+            $out[] = date('d.m. H:i:s', (int) $t) . '  ' . ($ip !== '' ? $ip . '  ' : '') . $txt;
         }
         return implode("\n", $out);
     }
@@ -520,6 +547,10 @@ class WetterPro extends IPSModule
             }
         }
         $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+        $seen = (string) ($p['PASSKEY'] ?? ($p['PASSWORD'] ?? ($p['ID'] ?? '')));
+        if ($seen !== '' && strlen($seen) <= 64) {
+            $this->WriteAttributeString('HookSeenKey', $seen);
+        }
         if (count($p) == 0) {
             $this->HookLog($ip, 'leere Anfrage (Aufruf im Browser?)');
             echo 'WetterPro WebHook';
@@ -548,7 +579,8 @@ class WetterPro extends IPSModule
                 }
             }
             if (!$ok) {
-                $this->HookLog($ip, 'abgelehnt: Schlüssel passt nicht (gesendet PASSKEY ' . substr((string) ($p['PASSKEY'] ?? '–'), 0, 40) . ', ID ' . substr((string) ($p['ID'] ?? '–'), 0, 40) . ')');
+                $this->HookLog($ip, 'abgelehnt: Schlüssel passt nicht. Station sendet ' . (isset($p['PASSKEY']) ? 'PASSKEY ' . substr((string) $p['PASSKEY'], 0, 64) : 'ID ' . substr((string) ($p['ID'] ?? '–'), 0, 64))
+                    . ' · eingetragen ist ' . substr($key, 0, 4) . '… (' . strlen($key) . ' Zeichen). Knopf „Schlüssel der Station übernehmen“ nutzen oder Feld leeren.');
                 $this->SendDebug('WebHook', 'abgelehnt (falscher Schlüssel) von ' . $ip . ' · gesendet PASSKEY=' . substr((string) ($p['PASSKEY'] ?? ''), 0, 40) . ' ID=' . substr((string) ($p['ID'] ?? ''), 0, 40), 0);
                 @http_response_code(403);
                 echo 'forbidden';

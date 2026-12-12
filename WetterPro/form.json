@@ -278,16 +278,31 @@
               "caption": "WebHook nur aus dem Heimnetz annehmen (empfohlen)"
             },
             {
-              "type": "PasswordTextBox",
+              "type": "ValidationTextBox",
               "name": "HookKey",
               "caption": "Schlüssel (optional): PASSKEY der Station bzw. Station-ID/Key im WU-Protokoll"
             }
           ]
         },
         {
-          "type": "Button",
-          "caption": "Empfangs-Log anzeigen (kommt etwas von der Station an?)",
-          "onClick": "echo WPRO_ShowHookLog($id);"
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Button",
+              "caption": "Empfangs-Log anzeigen (kommt etwas von der Station an?)",
+              "onClick": "echo WPRO_ShowHookLog($id);"
+            },
+            {
+              "type": "Button",
+              "caption": "Schlüssel der Station übernehmen",
+              "onClick": "echo WPRO_AdoptHookKey($id);"
+            },
+            {
+              "type": "Button",
+              "caption": "Log leeren",
+              "onClick": "echo WPRO_ClearHookLog($id);"
+            }
+          ]
         },
         {
           "type": "Label",
