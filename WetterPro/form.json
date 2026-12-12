@@ -1738,8 +1738,16 @@
               "caption": "Ausschnitt",
               "options": [
                 {
+                  "caption": "Region um den Standort (ca. 350 km)",
+                  "value": 2
+                },
+                {
                   "caption": "Umgebung (ca. 900 km)",
                   "value": 0
+                },
+                {
+                  "caption": "Deutschland",
+                  "value": 3
                 },
                 {
                   "caption": "Mitteleuropa",
@@ -1769,7 +1777,7 @@
             {
               "type": "Select",
               "name": "DwdImgRegion",
-              "caption": "Region (Radarfilm und Warnbild)",
+              "caption": "Region",
               "options": [
                 {
                   "caption": "automatisch (aus Standort)",
@@ -1940,10 +1948,73 @@
             {
               "type": "NumberSpinner",
               "name": "WarnMapKm",
-              "caption": "Ausschnitt",
+              "caption": "Ausschnitt der Karte",
               "suffix": "km",
-              "minimum": 80,
+              "minimum": 10,
               "maximum": 900
+            },
+            {
+              "type": "Select",
+              "name": "WarnMapRegion",
+              "caption": "Region des fertigen Bildes",
+              "options": [
+                {
+                  "caption": "automatisch (aus Standort)",
+                  "value": "auto"
+                },
+                {
+                  "caption": "Deutschland",
+                  "value": "brd"
+                },
+                {
+                  "caption": "Baden-Württemberg",
+                  "value": "baw"
+                },
+                {
+                  "caption": "Bayern",
+                  "value": "bay"
+                },
+                {
+                  "caption": "Berlin, Brandenburg",
+                  "value": "bbb"
+                },
+                {
+                  "caption": "Hessen",
+                  "value": "hes"
+                },
+                {
+                  "caption": "Mecklenburg-Vorpommern",
+                  "value": "mvp"
+                },
+                {
+                  "caption": "Niedersachsen, Bremen",
+                  "value": "nib"
+                },
+                {
+                  "caption": "Nordrhein-Westfalen",
+                  "value": "nrw"
+                },
+                {
+                  "caption": "Rheinland-Pfalz, Saarland",
+                  "value": "rps"
+                },
+                {
+                  "caption": "Sachsen",
+                  "value": "sac"
+                },
+                {
+                  "caption": "Sachsen-Anhalt",
+                  "value": "saa"
+                },
+                {
+                  "caption": "Schleswig-Holstein, Hamburg",
+                  "value": "shh"
+                },
+                {
+                  "caption": "Thüringen",
+                  "value": "thu"
+                }
+              ]
             },
             {
               "type": "ValidationTextBox",

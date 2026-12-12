@@ -144,11 +144,12 @@ class WetterPro extends IPSModule
         $this->RegisterPropertyInteger('DwdStationRadius', 30);
         $this->RegisterPropertyString('BioZone', 'auto');
         $this->RegisterPropertyString('UVCity', '');
-        $this->RegisterPropertyInteger('SatelliteArea', 0);
+        $this->RegisterPropertyInteger('SatelliteArea', 2);
         $this->RegisterPropertyString('SatelliteLayer', '');
         $this->RegisterPropertyString('DwdImgRegion', 'auto');
         $this->RegisterPropertyString('DwdFilmURL', '');
-        $this->RegisterPropertyString('DwdWxRegion', 'brd');
+        $this->RegisterPropertyString('DwdWxRegion', 'auto');
+        $this->RegisterPropertyString('WarnMapRegion', 'auto');
         $this->RegisterPropertyString('DwdWxURL', '');
         $this->RegisterPropertyString('WarnMapMode', 'wms');
         $this->RegisterPropertyInteger('WarnMapKm', 250);
@@ -4468,7 +4469,7 @@ class WetterPro extends IPSModule
     private function WarnMapCard(array $v): string
     {
         $mode = $this->ReadPropertyString('WarnMapMode');
-        $reg = $this->DwdRegion();
+        $reg = $this->DwdRegion('WarnMapRegion');
         $own = trim($this->ReadPropertyString('WarnMapURL'));
         $n = count($v['alerts']['list'] ?? []);
         $head = '<div class="card"><div class="hd"><span class="lbl">Unwetterkarte · DWD</span><span class="src">' . ($n > 0 ? $n . ' Warnung' . ($n > 1 ? 'en' : '') . ' für dich' : 'keine Warnung für dich') . '</span></div>';
@@ -4484,7 +4485,7 @@ class WetterPro extends IPSModule
         $R = 6378137.0;
         $W = 1000;
         $H = 750;
-        $km = max(80, min(900, $this->ReadPropertyInteger('WarnMapKm')));
+        $km = max(10, min(900, $this->ReadPropertyInteger('WarnMapKm')));
         $res = $km * 1000 / cos(deg2rad($ll[0])) / $W;
         $cx = $R * deg2rad($ll[1]);
         $cy = $R * log(tan(M_PI / 4 + deg2rad($ll[0]) / 2));
@@ -4506,10 +4507,12 @@ class WetterPro extends IPSModule
     {
         $ll = $this->GetLatLon() ?? [51.16, 10.45];
         $R = 6378137.0;
-        $wide = $this->ReadPropertyInteger('SatelliteArea') == 1;
-        $clat = $wide ? 50.5 : $ll[0];
-        $clon = $wide ? 10.0 : $ll[1];
-        $km = $wide ? 2600 : 900;
+        // 0 = Umgebung 900 km, 1 = Mitteleuropa, 2 = Region 350 km, 3 = Deutschland
+        $area = $this->ReadPropertyInteger('SatelliteArea');
+        $fixed = in_array($area, [1, 3]);
+        $clat = $fixed ? ($area == 1 ? 50.5 : 51.2) : $ll[0];
+        $clon = $fixed ? 10.0 : $ll[1];
+        $km = [0 => 900, 1 => 2600, 2 => 350, 3 => 1000][$area] ?? 900;
         $W = 1000;
         $H = 625;
         $res = $km * 1000 / cos(deg2rad($clat)) / $W;
