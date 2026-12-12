@@ -4600,7 +4600,8 @@ class WetterPro extends IPSModule
             if (!$recent || isset($all[$id])) {
                 continue;
             }
-            $all[$id] = ['id' => (string) $id, 'name' => $s['station_name'] ?? $id, 'dist' => round(($s['distance'] ?? 0) / 1000, 1), 'h' => $s['height'] ?? null];
+            $all[$id] = ['id' => (string) $id, 'name' => $s['station_name'] ?? $id, 'dist' => round(($s['distance'] ?? 0) / 1000, 1), 'h' => $s['height'] ?? null,
+                'lat' => $s['lat'] ?? null, 'lon' => $s['lon'] ?? null];
         }
         // Stationsliste des DWD (10-Minuten-Werte, aktuell betrieben) – liefert alle Stationen, auch wenn /sources nur wenige nennt
         $txt = $this->HttpGetText('https://opendata.dwd.de/climate_environment/CDC/observations_germany/climate/10_minutes/air_temperature/now/zehn_now_tu_Beschreibung_Stationen.txt');
@@ -4613,12 +4614,17 @@ class WetterPro extends IPSModule
                 if (!preg_match('/^\s*(\d{5})\s+(\d{8})\s+(\d{8})\s+(-?\d+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(.+?)\s{2,}/', $line, $m)) {
                     continue;
                 }
-                if ($m[3] < $minDate || isset($all[$m[1]])) {
+                if ($m[3] < $minDate) {
+                    continue;
+                }
+                if (isset($all[$m[1]])) {
+                    $all[$m[1]]['lat'] = $all[$m[1]]['lat'] ?? (float) $m[5];
+                    $all[$m[1]]['lon'] = $all[$m[1]]['lon'] ?? (float) $m[6];
                     continue;
                 }
                 $d = $this->Distance($lat, $lon, (float) $m[5], (float) $m[6]);
                 if ($d <= $km || $m[1] === $fixed) {
-                    $all[$m[1]] = ['id' => $m[1], 'name' => trim($m[7]), 'dist' => round($d, 1), 'h' => (int) $m[4]];
+                    $all[$m[1]] = ['id' => $m[1], 'name' => trim($m[7]), 'dist' => round($d, 1), 'h' => (int) $m[4], 'lat' => (float) $m[5], 'lon' => (float) $m[6]];
                 }
             }
         }
@@ -4706,14 +4712,23 @@ class WetterPro extends IPSModule
                 $this->SendDebug('DWD-Station', 'keine aktuellen Werte: ' . $s['id'] . ' ' . $s['name'], 0);
                 continue;
             }
-            // Bright Sky weicht ohne eigene Daten auf eine andere Station aus – diese dann nicht doppelt zeigen
-            $used = (string) ($j['sources'][0]['dwd_station_id'] ?? $s['id']);
-            if ($used !== '' && $used !== (string) $s['id']) {
-                $this->SendDebug('DWD-Station', $s['id'] . ' liefert Werte von ' . $used . ' – übersprungen', 0);
-                continue;
-            }
             $w = $j['weather'];
-            $out['list'][] = $s + ['ts' => strtotime($w['timestamp'] ?? 'now'), 'temp' => $w['temperature'] ?? null, 'hum' => $w['relative_humidity'] ?? null,
+            // Viele kleine DWD-Stationen messen nur Temperatur und Niederschlag: fehlende Werte aus den nächstgelegenen Stationen ergänzen
+            $fill = [];
+            $keys = ['relative_humidity', 'pressure_msl', 'wind_speed_10', 'wind_gust_speed_10', 'precipitation_60'];
+            $missing = array_filter($keys, function ($k) use ($w) {
+                return ($w[$k] ?? null) === null;
+            });
+            if (count($missing) && ($s['lat'] ?? null) !== null) {
+                $f = $this->HttpGetJson('https://api.brightsky.dev/current_weather?lat=' . $s['lat'] . '&lon=' . $s['lon'] . '&max_dist=50000&tz=' . urlencode(date_default_timezone_get()));
+                foreach ($missing as $k) {
+                    if (($f['weather'][$k] ?? null) !== null) {
+                        $w[$k] = $f['weather'][$k];
+                        $fill[] = $k;
+                    }
+                }
+            }
+            $out['list'][] = $s + ['fill' => $fill, 'ts' => strtotime($w['timestamp'] ?? 'now'), 'temp' => $w['temperature'] ?? null, 'hum' => $w['relative_humidity'] ?? null,
                 'press' => $w['pressure_msl'] ?? null, 'wind' => $w['wind_speed_10'] ?? null, 'gust' => $w['wind_gust_speed_10'] ?? null,
                 'rain' => $w['precipitation_60'] ?? null, 'icon' => $w['icon'] ?? null, 'cloud' => $w['cloud_cover'] ?? null];
         }
@@ -4791,7 +4806,7 @@ class WetterPro extends IPSModule
             }
             foreach ($d['stations'] as $s) {
                 $diff = ($own['temp'] !== null && $s['temp'] !== null && empty($own['stale'])) ? $own['temp'] - $s['temp'] : null;
-                $html .= '<div class="dst"><span><b>' . htmlspecialchars((string) $s['name']) . '</b><br><span class="mut" style="font-size:11px">' . (!empty($s['fixed']) ? 'feste Station · ' : '') . ($s['dist'] !== null ? $this->Fmt($s['dist'], 0) . ' km' : '') . ($s['h'] !== null ? ' · ' . (int) $s['h'] . ' m' : '') . ' · ' . date('H:i', (int) $s['ts']) . '</span></span>'
+                $html .= '<div class="dst"><span><b>' . htmlspecialchars((string) $s['name']) . '</b><br><span class="mut" style="font-size:11px">' . (!empty($s['fixed']) ? 'feste Station · ' : '') . ($s['dist'] !== null ? $this->Fmt($s['dist'], 0) . ' km' : '') . ($s['h'] !== null ? ' · ' . (int) $s['h'] . ' m' : '') . ' · ' . date('H:i', (int) $s['ts']) . (!empty($s['fill']) ? '<br>Wind/Druck von Nachbarstation' : '') . '</span></span>'
                     . '<b>' . $this->Fmt($s['temp'], 1) . '°' . ($diff !== null ? '<br><small style="color:' . (abs($diff) >= 2 ? '#ffb36b' : '#9fb0c2') . '">' . ($diff > 0 ? '+' : '') . $this->Fmt($diff, 1) . ' K</small>' : '') . '</b>'
                     . '<span>' . $this->Fmt($s['wind'], 0) . ' km/h<br><span class="mut" style="font-size:11px">Böen ' . $this->Fmt($s['gust'], 0) . ' km/h</span></span><span>' . $this->Fmt($s['press'], 0) . ' hPa<br><span class="mut" style="font-size:11px">' . $this->Fmt($s['rain'], 1) . ' mm/h</span></span></div>';
             }
