@@ -270,6 +270,21 @@
           ]
         },
         {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "HookLocalOnly",
+              "caption": "WebHook nur aus dem Heimnetz annehmen (empfohlen)"
+            },
+            {
+              "type": "PasswordTextBox",
+              "name": "HookKey",
+              "caption": "Schlüssel (optional): PASSKEY der Station bzw. Station-ID/Key im WU-Protokoll"
+            }
+          ]
+        },
+        {
           "type": "Label",
           "name": "HookInfo",
           "caption": "WebHook: /hook/wetterpro<InstanzID> (bei Ecowitt „Benutzerdefinierter Server“, Protokoll Ecowitt oder Wunderground)"

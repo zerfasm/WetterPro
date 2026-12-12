@@ -72,6 +72,8 @@ class WetterPro extends IPSModule
         $this->RegisterPropertyString('StationMode', 'variables');
         $this->RegisterPropertyInteger('StaleMinutes', 15);
         $this->RegisterPropertyString('WUStationID', '');
+        $this->RegisterPropertyString('HookKey', '');
+        $this->RegisterPropertyBoolean('HookLocalOnly', true);
         foreach (['Temperature', 'Humidity', 'Pressure', 'WindSpeed', 'WindGust', 'WindDir', 'RainRate', 'RainDay', 'Radiation', 'UV',
             'LightningDist', 'LightningCount', 'IndoorTemp', 'IndoorHumidity'] as $v) {
             $this->RegisterPropertyInteger('Var_' . $v, 0);
@@ -459,6 +461,16 @@ class WetterPro extends IPSModule
 
     // ------------------------------------------------------------------ WebHook
 
+    /** Private Adressbereiche (Heimnetz) */
+    private function IsLocalIp(string $ip): bool
+    {
+        if ($ip === '127.0.0.1' || $ip === '::1') {
+            return true;
+        }
+        return filter_var($ip, FILTER_VALIDATE_IP) !== false
+            && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false;
+    }
+
     protected function ProcessHookData()
     {
         $p = array_merge($_GET, $_POST);
@@ -477,8 +489,32 @@ class WetterPro extends IPSModule
             echo 'WetterPro WebHook';
             return;
         }
+        // Absicherung des Stationsempfangs: nur aus dem Heimnetz und/oder nur mit Schlüssel
+        $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+        if ($this->ReadPropertyBoolean('HookLocalOnly') && $ip !== '' && !$this->IsLocalIp($ip)) {
+            $this->SendDebug('WebHook', 'abgelehnt (nicht aus dem Heimnetz): ' . $ip, 0);
+            @http_response_code(403);
+            echo 'forbidden';
+            return;
+        }
+        $key = trim($this->ReadPropertyString('HookKey'));
+        if ($key !== '') {
+            $sent = [(string) ($p['PASSKEY'] ?? ''), (string) ($p['ID'] ?? ''), (string) ($p['PASSWORD'] ?? ''), (string) ($p['key'] ?? '')];
+            $ok = false;
+            foreach ($sent as $x) {
+                if ($x !== '' && hash_equals($key, $x)) {
+                    $ok = true;
+                }
+            }
+            if (!$ok) {
+                $this->SendDebug('WebHook', 'abgelehnt (falscher Schlüssel) von ' . $ip . ' · gesendet PASSKEY=' . substr((string) ($p['PASSKEY'] ?? ''), 0, 40) . ' ID=' . substr((string) ($p['ID'] ?? ''), 0, 40), 0);
+                @http_response_code(403);
+                echo 'forbidden';
+                return;
+            }
+        }
         $f = function ($k) use ($p) {
-            return isset($p[$k]) && is_numeric($p[$k]) ? (float) $p[$k] : null;
+            return isset($p[$k]) && is_scalar($p[$k]) && strlen((string) $p[$k]) <= 16 && is_numeric($p[$k]) ? (float) $p[$k] : null;
         };
         $fToC = function ($v) {
             return $v === null ? null : ($v - 32) * 5 / 9;
@@ -509,6 +545,14 @@ class WetterPro extends IPSModule
             'lDist' => $f('lightning'),
             'lCount' => $f('lightning_num'),
         ];
+        // unplausible Werte verwerfen (Schutz vor Fehlmessungen und untergeschobenen Daten)
+        $lim = ['temp' => [-60, 60], 'hum' => [0, 100], 'press' => [850, 1100], 'wind' => [0, 300], 'gust' => [0, 350], 'dir' => [0, 360], 'rainRate' => [0, 500],
+            'rainDay' => [0, 1000], 'rad' => [0, 2000], 'uv' => [0, 20], 'inTemp' => [-40, 70], 'inHum' => [0, 100], 'lDist' => [0, 100], 'lCount' => [0, 100000]];
+        foreach ($lim as $k => [$lo, $hi]) {
+            if ($d[$k] !== null && ($d[$k] < $lo || $d[$k] > $hi)) {
+                $d[$k] = null;
+            }
+        }
         $this->WriteAttributeString('Hook', json_encode($d));
         $this->SendDebug('WebHook', json_encode($d), 0);
         echo 'success';
