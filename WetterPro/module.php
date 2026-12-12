@@ -240,6 +240,7 @@ class WetterPro extends IPSModule
         $this->RegisterPropertyInteger('RadarForecastHours', 5);
         $this->RegisterPropertyInteger('DwdStationCount', 3);
         $this->RegisterPropertyInteger('DwdStationRadius', 30);
+        $this->RegisterPropertyString('DwdStationFixed', '');
         $this->RegisterPropertyString('BioZone', 'auto');
         $this->RegisterPropertyString('UVCity', '');
         $this->RegisterPropertyInteger('SatelliteArea', 2);
@@ -4539,23 +4540,15 @@ class WetterPro extends IPSModule
                 $this->SetBuffer('DwdUV', json_encode($j));
             }
         }
-        if ($this->Feat('F_DwdStations') && $due('DwdSources', 86400)) {
-            $j = $this->HttpGetJson('https://api.brightsky.dev/sources?lat=' . $lat . '&lon=' . $lon . '&max_dist=' . (max(5, min(80, $this->ReadPropertyInteger('DwdStationRadius'))) * 1000));
-            if (isset($j['sources'])) {
-                $seen = [];
-                $list = [];
-                foreach ($j['sources'] as $s) {
-                    $id = $s['dwd_station_id'] ?? null;
-                    if ($id === null || isset($seen[$id]) || !in_array($s['observation_type'] ?? '', ['synop', 'current'])) {
-                        continue;
-                    }
-                    $seen[$id] = true;
-                    $list[] = ['id' => $id, 'name' => $s['station_name'] ?? $id, 'dist' => round(($s['distance'] ?? 0) / 1000, 1), 'h' => $s['height'] ?? null];
+        if ($this->Feat('F_DwdStations')) {
+            $src = json_decode($this->GetBuffer('DwdSources'), true);
+            // neu suchen nach 24 h oder sobald Umkreis / Anzahl / feste Station geändert wurden
+            if (!is_array($src) || time() - ($src['_ts'] ?? 0) > 86400 || ($src['cfg'] ?? '') !== $this->DwdStationCfg() || count($src['list'] ?? []) == 0) {
+                $list = $this->DwdCandidates($lat, $lon);
+                if (count($list)) {
+                    $this->SetBuffer('DwdSources', json_encode(['_ts' => time(), 'cfg' => $this->DwdStationCfg(), 'list' => $list]));
+                    $this->SetBuffer('DwdStations', '');
                 }
-                usort($list, function ($a, $b) {
-                    return $a['dist'] <=> $b['dist'];
-                });
-                $this->SetBuffer('DwdSources', json_encode(['_ts' => time(), 'list' => array_slice($list, 0, max(1, min(5, $this->ReadPropertyInteger('DwdStationCount'))))]));
             }
         }
         if ($this->Feat('F_History') && $due('DwdHistory', 6 * 3600)) {
@@ -4582,6 +4575,114 @@ class WetterPro extends IPSModule
         }
     }
 
+    private function DwdStationCfg(): string
+    {
+        return $this->ReadPropertyInteger('DwdStationRadius') . '|' . $this->ReadPropertyInteger('DwdStationCount') . '|' . trim($this->ReadPropertyString('DwdStationFixed'));
+    }
+
+    /** Alle aktiven DWD-Stationen im Umkreis, nach Entfernung: Bright Sky /sources plus Stationsliste des DWD (Open Data) */
+    private function DwdCandidates(float $lat, float $lon): array
+    {
+        $km = max(5, min(150, $this->ReadPropertyInteger('DwdStationRadius')));
+        $fixed = trim($this->ReadPropertyString('DwdStationFixed'));
+        if ($fixed !== '' && ctype_digit($fixed)) {
+            $fixed = str_pad($fixed, 5, '0', STR_PAD_LEFT);
+        }
+        $all = [];
+        $j = $this->HttpGetJson('https://api.brightsky.dev/sources?lat=' . $lat . '&lon=' . $lon . '&max_dist=' . ($km * 1000));
+        foreach ($j['sources'] ?? [] as $s) {
+            $id = $s['dwd_station_id'] ?? null;
+            if ($id === null || $id === '') {
+                continue;
+            }
+            $recent = in_array($s['observation_type'] ?? '', ['synop', 'current'])
+                || (isset($s['last_record']) && strtotime((string) $s['last_record']) > time() - 3 * 86400);
+            if (!$recent || isset($all[$id])) {
+                continue;
+            }
+            $all[$id] = ['id' => (string) $id, 'name' => $s['station_name'] ?? $id, 'dist' => round(($s['distance'] ?? 0) / 1000, 1), 'h' => $s['height'] ?? null];
+        }
+        // Stationsliste des DWD (10-Minuten-Werte, aktuell betrieben) – liefert alle Stationen, auch wenn /sources nur wenige nennt
+        $txt = $this->HttpGetText('https://opendata.dwd.de/climate_environment/CDC/observations_germany/climate/10_minutes/air_temperature/now/zehn_now_tu_Beschreibung_Stationen.txt');
+        if ($txt !== '') {
+            if (!mb_check_encoding($txt, 'UTF-8')) {
+                $txt = mb_convert_encoding($txt, 'UTF-8', 'ISO-8859-1');
+            }
+            $minDate = date('Ymd', time() - 3 * 86400);
+            foreach (preg_split('/\r?\n/', $txt) as $line) {
+                if (!preg_match('/^\s*(\d{5})\s+(\d{8})\s+(\d{8})\s+(-?\d+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(.+?)\s{2,}/', $line, $m)) {
+                    continue;
+                }
+                if ($m[3] < $minDate || isset($all[$m[1]])) {
+                    continue;
+                }
+                $d = $this->Distance($lat, $lon, (float) $m[5], (float) $m[6]);
+                if ($d <= $km || $m[1] === $fixed) {
+                    $all[$m[1]] = ['id' => $m[1], 'name' => trim($m[7]), 'dist' => round($d, 1), 'h' => (int) $m[4]];
+                }
+            }
+        }
+        $list = array_values($all);
+        usort($list, function ($a, $b) {
+            return $a['dist'] <=> $b['dist'];
+        });
+        if ($fixed !== '') {
+            $f = array_values(array_filter($list, function ($x) use ($fixed) {
+                return $x['id'] === $fixed;
+            }));
+            $list = array_values(array_filter($list, function ($x) use ($fixed) {
+                return $x['id'] !== $fixed;
+            }));
+            array_unshift($list, ($f[0] ?? ['id' => $fixed, 'name' => 'Station ' . $fixed, 'dist' => null, 'h' => null]) + ['fixed' => true]);
+        }
+        return array_slice($list, 0, 25);
+    }
+
+    private function Distance(float $la1, float $lo1, float $la2, float $lo2): float
+    {
+        $r = M_PI / 180;
+        $a = sin(($la2 - $la1) * $r / 2) ** 2 + cos($la1 * $r) * cos($la2 * $r) * sin(($lo2 - $lo1) * $r / 2) ** 2;
+        return 6371 * 2 * atan2(sqrt($a), sqrt(1 - $a));
+    }
+
+    protected function HttpGetText(string $url, int $timeout = 15): string
+    {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => $timeout, CURLOPT_CONNECTTIMEOUT => 8, CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_ENCODING => '', CURLOPT_USERAGENT => 'IP-Symcon WetterPro/1.1']);
+        $res = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($res === false || $code >= 400) {
+            $this->SendDebug('HTTP-Fehler', $code . ' ' . $url, 0);
+            return '';
+        }
+        return (string) $res;
+    }
+
+    /** Formular: DWD-Stationen im Umkreis auflisten (Name, Entfernung, Höhe, ID) */
+    public function ShowDwdStations(): string
+    {
+        $ll = $this->GetLatLon();
+        if ($ll === null) {
+            return 'Kein Standort gesetzt.';
+        }
+        $list = $this->DwdCandidates($ll[0], $ll[1]);
+        $this->SetBuffer('DwdSources', json_encode(['_ts' => time(), 'cfg' => $this->DwdStationCfg(), 'list' => $list]));
+        $this->SetBuffer('DwdStations', '');
+        if (count($list) == 0) {
+            return 'Keine DWD-Station gefunden (Umkreis ' . $this->ReadPropertyInteger('DwdStationRadius') . ' km). Ist dwd.de / brightsky.dev vom Symcon-Server erreichbar?';
+        }
+        $out = ['DWD-Stationen im Umkreis von ' . $this->ReadPropertyInteger('DwdStationRadius') . ' km (angezeigt werden die ersten ' . $this->ReadPropertyInteger('DwdStationCount') . ' mit aktuellen Messwerten):', ''];
+        foreach ($list as $s) {
+            $out[] = str_pad($s['id'], 7) . str_pad(mb_strimwidth($s['name'], 0, 32, '…'), 34 + strlen($s['name']) - mb_strlen($s['name']))
+                . ($s['dist'] !== null ? str_pad($this->Fmt($s['dist'], 1) . ' km', 10, ' ', STR_PAD_LEFT) : '          ') . ($s['h'] !== null ? '   ' . $s['h'] . ' m' : '') . (!empty($s['fixed']) ? '   (feste Station)' : '');
+        }
+        $out[] = '';
+        $out[] = 'Für eine feste Vergleichsstation die ID (erste Spalte) ins Feld „Feste Station“ eintragen.';
+        return implode("\n", $out);
+    }
+
     /** Aktuelle Messwerte der DWD-Stationen in der Nähe (alle 10 min) */
     private function FetchDwdStations()
     {
@@ -4593,10 +4694,22 @@ class WetterPro extends IPSModule
         if (!isset($src['list']) || time() - ($cur['_ts'] ?? 0) < 600) {
             return;
         }
+        $want = max(1, min(5, $this->ReadPropertyInteger('DwdStationCount')));
         $out = ['_ts' => time(), 'list' => []];
+        $tries = 0;
         foreach ($src['list'] as $s) {
+            if (count($out['list']) >= $want || $tries++ >= $want + 8) {
+                break;
+            }
             $j = $this->HttpGetJson('https://api.brightsky.dev/current_weather?dwd_station_id=' . urlencode((string) $s['id']) . '&tz=' . urlencode(date_default_timezone_get()));
-            if (!isset($j['weather'])) {
+            if (!isset($j['weather']) || ($j['weather']['temperature'] ?? null) === null) {
+                $this->SendDebug('DWD-Station', 'keine aktuellen Werte: ' . $s['id'] . ' ' . $s['name'], 0);
+                continue;
+            }
+            // Bright Sky weicht ohne eigene Daten auf eine andere Station aus – diese dann nicht doppelt zeigen
+            $used = (string) ($j['sources'][0]['dwd_station_id'] ?? $s['id']);
+            if ($used !== '' && $used !== (string) $s['id']) {
+                $this->SendDebug('DWD-Station', $s['id'] . ' liefert Werte von ' . $used . ' – übersprungen', 0);
                 continue;
             }
             $w = $j['weather'];
@@ -4678,7 +4791,7 @@ class WetterPro extends IPSModule
             }
             foreach ($d['stations'] as $s) {
                 $diff = ($own['temp'] !== null && $s['temp'] !== null && empty($own['stale'])) ? $own['temp'] - $s['temp'] : null;
-                $html .= '<div class="dst"><span><b>' . htmlspecialchars((string) $s['name']) . '</b><br><span class="mut" style="font-size:11px">' . $this->Fmt($s['dist'], 0) . ' km' . ($s['h'] !== null ? ' · ' . (int) $s['h'] . ' m' : '') . ' · ' . date('H:i', (int) $s['ts']) . '</span></span>'
+                $html .= '<div class="dst"><span><b>' . htmlspecialchars((string) $s['name']) . '</b><br><span class="mut" style="font-size:11px">' . (!empty($s['fixed']) ? 'feste Station · ' : '') . ($s['dist'] !== null ? $this->Fmt($s['dist'], 0) . ' km' : '') . ($s['h'] !== null ? ' · ' . (int) $s['h'] . ' m' : '') . ' · ' . date('H:i', (int) $s['ts']) . '</span></span>'
                     . '<b>' . $this->Fmt($s['temp'], 1) . '°' . ($diff !== null ? '<br><small style="color:' . (abs($diff) >= 2 ? '#ffb36b' : '#9fb0c2') . '">' . ($diff > 0 ? '+' : '') . $this->Fmt($diff, 1) . ' K</small>' : '') . '</b>'
                     . '<span>' . $this->Fmt($s['wind'], 0) . ' km/h<br><span class="mut" style="font-size:11px">Böen ' . $this->Fmt($s['gust'], 0) . ' km/h</span></span><span>' . $this->Fmt($s['press'], 0) . ' hPa<br><span class="mut" style="font-size:11px">' . $this->Fmt($s['rain'], 1) . ' mm/h</span></span></div>';
             }

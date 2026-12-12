@@ -1754,7 +1754,17 @@
               "caption": "Umkreis",
               "suffix": "km",
               "minimum": 5,
-              "maximum": 80
+              "maximum": 150
+            },
+            {
+              "type": "ValidationTextBox",
+              "name": "DwdStationFixed",
+              "caption": "Feste Station (DWD-ID, leer = nächste)"
+            },
+            {
+              "type": "Button",
+              "caption": "Stationen im Umkreis anzeigen (Name, Entfernung, Höhe, ID)",
+              "onClick": "echo WPRO_ShowDwdStations($id);"
             }
           ]
         },
