@@ -241,6 +241,8 @@ class WetterPro extends IPSModule
         $this->RegisterPropertyInteger('DwdStationCount', 3);
         $this->RegisterPropertyInteger('DwdStationRadius', 30);
         $this->RegisterPropertyString('DwdStationFixed', '');
+        $this->RegisterPropertyBoolean('DwdFill', true);
+        $this->RegisterPropertyInteger('DwdFillKm', 20);
         $this->RegisterPropertyString('BioZone', 'auto');
         $this->RegisterPropertyString('UVCity', '');
         $this->RegisterPropertyInteger('SatelliteArea', 2);
@@ -4575,6 +4577,18 @@ class WetterPro extends IPSModule
         }
     }
 
+    /** Hinweis, welche Werte von welcher Nachbarstation stammen */
+    private function FillNote(array $fill): string
+    {
+        $parts = [];
+        foreach ($fill as $from => $what) {
+            if (is_array($what)) {
+                $parts[] = implode('/', $what) . ' von ' . htmlspecialchars((string) $from);
+            }
+        }
+        return count($parts) ? '<br>' . implode('<br>', $parts) : '';
+    }
+
     private function DwdStationCfg(): string
     {
         return $this->ReadPropertyInteger('DwdStationRadius') . '|' . $this->ReadPropertyInteger('DwdStationCount') . '|' . trim($this->ReadPropertyString('DwdStationFixed'));
@@ -4719,12 +4733,27 @@ class WetterPro extends IPSModule
             $missing = array_filter($keys, function ($k) use ($w) {
                 return ($w[$k] ?? null) === null;
             });
-            if (count($missing) && ($s['lat'] ?? null) !== null) {
-                $f = $this->HttpGetJson('https://api.brightsky.dev/current_weather?lat=' . $s['lat'] . '&lon=' . $s['lon'] . '&max_dist=50000&tz=' . urlencode(date_default_timezone_get()));
+            $fillKm = max(5, min(50, $this->ReadPropertyInteger('DwdFillKm')));
+            if ($this->ReadPropertyBoolean('DwdFill') && count($missing) && ($s['lat'] ?? null) !== null) {
+                $f = $this->HttpGetJson('https://api.brightsky.dev/current_weather?lat=' . $s['lat'] . '&lon=' . $s['lon'] . '&max_dist=' . ($fillKm * 1000) . '&tz=' . urlencode(date_default_timezone_get()));
+                // Herkunft je Wert: fallback_source_ids nennt die Quelle, sonst die Hauptquelle der Antwort
+                $srcs = [];
+                foreach ($f['sources'] ?? [] as $q) {
+                    $srcs[$q['id'] ?? ''] = $q;
+                }
+                $lbl = ['relative_humidity' => 'Feuchte', 'pressure_msl' => 'Druck', 'wind_speed_10' => 'Wind', 'wind_gust_speed_10' => 'Böen', 'precipitation_60' => 'Regen'];
                 foreach ($missing as $k) {
                     if (($f['weather'][$k] ?? null) !== null) {
+                        $sid = $f['weather']['fallback_source_ids'][$k] ?? ($f['weather']['source_id'] ?? null);
+                        $q = $srcs[$sid] ?? (count($srcs) ? reset($srcs) : []);
+                        if (isset($q['distance']) && $q['distance'] > $fillKm * 1000) {
+                            continue;
+                        }
+                        $name = (string) ($q['station_name'] ?? 'Nachbarstation');
+                        $name = mb_convert_case(mb_strtolower($name), MB_CASE_TITLE, 'UTF-8');
+                        $key = $name . (isset($q['distance']) ? ' · ' . $this->Fmt($q['distance'] / 1000, 0) . ' km' : '');
                         $w[$k] = $f['weather'][$k];
-                        $fill[] = $k;
+                        $fill[$key][] = $lbl[$k];
                     }
                 }
             }
@@ -4806,9 +4835,9 @@ class WetterPro extends IPSModule
             }
             foreach ($d['stations'] as $s) {
                 $diff = ($own['temp'] !== null && $s['temp'] !== null && empty($own['stale'])) ? $own['temp'] - $s['temp'] : null;
-                $html .= '<div class="dst"><span><b>' . htmlspecialchars((string) $s['name']) . '</b><br><span class="mut" style="font-size:11px">' . (!empty($s['fixed']) ? 'feste Station · ' : '') . ($s['dist'] !== null ? $this->Fmt($s['dist'], 0) . ' km' : '') . ($s['h'] !== null ? ' · ' . (int) $s['h'] . ' m' : '') . ' · ' . date('H:i', (int) $s['ts']) . (!empty($s['fill']) ? '<br>Wind/Druck von Nachbarstation' : '') . '</span></span>'
+                $html .= '<div class="dst"><span><b>' . htmlspecialchars((string) $s['name']) . '</b><br><span class="mut" style="font-size:11px">' . (!empty($s['fixed']) ? 'feste Station · ' : '') . ($s['dist'] !== null ? $this->Fmt($s['dist'], 0) . ' km' : '') . ($s['h'] !== null ? ' · ' . (int) $s['h'] . ' m' : '') . ' · ' . date('H:i', (int) $s['ts']) . $this->FillNote($s['fill'] ?? []) . '</span></span>'
                     . '<b>' . $this->Fmt($s['temp'], 1) . '°' . ($diff !== null ? '<br><small style="color:' . (abs($diff) >= 2 ? '#ffb36b' : '#9fb0c2') . '">' . ($diff > 0 ? '+' : '') . $this->Fmt($diff, 1) . ' K</small>' : '') . '</b>'
-                    . '<span>' . $this->Fmt($s['wind'], 0) . ' km/h<br><span class="mut" style="font-size:11px">Böen ' . $this->Fmt($s['gust'], 0) . ' km/h</span></span><span>' . $this->Fmt($s['press'], 0) . ' hPa<br><span class="mut" style="font-size:11px">' . $this->Fmt($s['rain'], 1) . ' mm/h</span></span></div>';
+                    . '<span>' . $this->Fmt($s['wind'], 0) . ' km/h<br><span class="mut" style="font-size:11px">Böen ' . $this->Fmt($s['gust'], 0) . ' km/h</span></span><span>' . $this->Fmt($s['press'], 0) . ' hPa<br><span class="mut" style="font-size:11px">' . ($s['hum'] !== null ? $this->Fmt($s['hum'], 0) . ' % · ' : '') . $this->Fmt($s['rain'], 1) . ' mm/h</span></span></div>';
             }
             $html .= '</div>';
         }
