@@ -4057,11 +4057,11 @@ class WetterPro extends IPSModule
                 . '<b style="font-size:' . $px(16) . '">' . $this->Fmt($h['t'], 0) . '°</b>'
                 . '<span style="font-size:' . $px(12) . ';color:#5fb0ff;font-weight:600">' . ($h['p'] !== null ? (int) $h['p'] . ' %' : '') . '</span>'
                 . '<span style="font-size:' . $px(11) . ';color:#5fb0ff">' . $rain . '</span>'
-                . '<span class="mut" style="font-size:' . $px(11) . '">' . $this->Fmt($h['w'], 0) . '/' . $this->Fmt($h['g'], 0) . '</span></div>';
+                . '<span class="mut" style="font-size:' . $px(11) . ';white-space:nowrap" title="Wind / Böen">' . $this->Fmt($h['w'], 0) . '/' . $this->Fmt($h['g'], 0) . '<small style="font-size:.85em"> km/h</small></span></div>';
         }
         return '<style>.wp .hs{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}.wp .hc{flex:1 0 ' . $px(64) . ';background:var(--wp-card2);border-radius:' . $px(10) . ';padding:' . $px(9) . ' 4px;display:flex;flex-direction:column;align-items:center;gap:' . $px(4) . ';text-align:center}'
             . '.wp .hc.nt{background:linear-gradient(180deg,rgba(47,127,216,.10),transparent),var(--wp-card2)}.wp .wh{display:block;width:clamp(' . $px(46) . ',60%,' . $px(84) . ');aspect-ratio:1/1;background:center/contain no-repeat}' . $css . '</style>'
-            . '<div class="card"><div class="hd"><span class="lbl" style="font-size:' . $px(11) . '">Stunden · ' . $title . '</span><span class="mut" style="font-size:' . $px(11) . '">Tag oben antippen zum Wechseln · Wind/Böen km/h</span></div>'
+            . '<div class="card"><div class="hd"><span class="lbl" style="font-size:' . $px(11) . '">Stunden · ' . $title . '</span><span class="mut" style="font-size:' . $px(11) . '">Tag oben antippen zum Wechseln · unten Wind/Böen</span></div>'
             . '<div class="hs">' . $cells . '</div></div>';
     }
 
@@ -4654,7 +4654,7 @@ class WetterPro extends IPSModule
                 $diff = ($own['temp'] !== null && $s['temp'] !== null && empty($own['stale'])) ? $own['temp'] - $s['temp'] : null;
                 $html .= '<div class="dst"><span><b>' . htmlspecialchars((string) $s['name']) . '</b><br><span class="mut" style="font-size:11px">' . $this->Fmt($s['dist'], 0) . ' km' . ($s['h'] !== null ? ' · ' . (int) $s['h'] . ' m' : '') . ' · ' . date('H:i', (int) $s['ts']) . '</span></span>'
                     . '<b>' . $this->Fmt($s['temp'], 1) . '°' . ($diff !== null ? '<br><small style="color:' . (abs($diff) >= 2 ? '#ffb36b' : '#9fb0c2') . '">' . ($diff > 0 ? '+' : '') . $this->Fmt($diff, 1) . ' K</small>' : '') . '</b>'
-                    . '<span>' . $this->Fmt($s['wind'], 0) . ' km/h<br><span class="mut" style="font-size:11px">Böen ' . $this->Fmt($s['gust'], 0) . '</span></span><span>' . $this->Fmt($s['press'], 0) . ' hPa<br><span class="mut" style="font-size:11px">' . $this->Fmt($s['rain'], 1) . ' mm/h</span></span></div>';
+                    . '<span>' . $this->Fmt($s['wind'], 0) . ' km/h<br><span class="mut" style="font-size:11px">Böen ' . $this->Fmt($s['gust'], 0) . ' km/h</span></span><span>' . $this->Fmt($s['press'], 0) . ' hPa<br><span class="mut" style="font-size:11px">' . $this->Fmt($s['rain'], 1) . ' mm/h</span></span></div>';
             }
             $html .= '</div>';
         }
