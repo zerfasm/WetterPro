@@ -1447,6 +1447,37 @@
                   "value": 2
                 }
               ]
+            },
+            {
+              "type": "Select",
+              "name": "RadarForecastHours",
+              "caption": "Prognose in der Radarkarte",
+              "options": [
+                {
+                  "caption": "keine",
+                  "value": 0
+                },
+                {
+                  "caption": "1 Stunde (Radar)",
+                  "value": 1
+                },
+                {
+                  "caption": "2 Stunden (Radar)",
+                  "value": 2
+                },
+                {
+                  "caption": "3 Stunden (2 h Radar + 1 h Modell)",
+                  "value": 3
+                },
+                {
+                  "caption": "4 Stunden (2 h Radar + 2 h Modell)",
+                  "value": 4
+                },
+                {
+                  "caption": "5 Stunden (2 h Radar + 3 h Modell)",
+                  "value": 5
+                }
+              ]
             }
           ]
         },
@@ -1720,6 +1751,204 @@
               "type": "ValidationTextBox",
               "name": "SatelliteLayer",
               "caption": "WMS-Ebene (leer = Standard)"
+            }
+          ]
+        },
+        {
+          "type": "Label",
+          "caption": "Fertige Bilder vom DWD (lädt der Browser direkt von dwd.de):"
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "F_DwdFilm",
+              "caption": "DWD-Radarfilm (Animation der letzten 2 h)"
+            },
+            {
+              "type": "Select",
+              "name": "DwdImgRegion",
+              "caption": "Region (Radarfilm und Warnbild)",
+              "options": [
+                {
+                  "caption": "automatisch (aus Standort)",
+                  "value": "auto"
+                },
+                {
+                  "caption": "Deutschland",
+                  "value": "brd"
+                },
+                {
+                  "caption": "Baden-Württemberg",
+                  "value": "baw"
+                },
+                {
+                  "caption": "Bayern",
+                  "value": "bay"
+                },
+                {
+                  "caption": "Berlin, Brandenburg",
+                  "value": "bbb"
+                },
+                {
+                  "caption": "Hessen",
+                  "value": "hes"
+                },
+                {
+                  "caption": "Mecklenburg-Vorpommern",
+                  "value": "mvp"
+                },
+                {
+                  "caption": "Niedersachsen, Bremen",
+                  "value": "nib"
+                },
+                {
+                  "caption": "Nordrhein-Westfalen",
+                  "value": "nrw"
+                },
+                {
+                  "caption": "Rheinland-Pfalz, Saarland",
+                  "value": "rps"
+                },
+                {
+                  "caption": "Sachsen",
+                  "value": "sac"
+                },
+                {
+                  "caption": "Sachsen-Anhalt",
+                  "value": "saa"
+                },
+                {
+                  "caption": "Schleswig-Holstein, Hamburg",
+                  "value": "shh"
+                },
+                {
+                  "caption": "Thüringen",
+                  "value": "thu"
+                }
+              ]
+            },
+            {
+              "type": "ValidationTextBox",
+              "name": "DwdFilmURL",
+              "caption": "eigene Bildadresse (leer = Standard)"
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "F_DwdWxMap",
+              "caption": "DWD-Wetterkarte „Wetter aktuell“ (Temperaturen, Symbole)"
+            },
+            {
+              "type": "Select",
+              "name": "DwdWxRegion",
+              "caption": "Region",
+              "options": [
+                {
+                  "caption": "automatisch (aus Standort)",
+                  "value": "auto"
+                },
+                {
+                  "caption": "Deutschland",
+                  "value": "brd"
+                },
+                {
+                  "caption": "Baden-Württemberg",
+                  "value": "baw"
+                },
+                {
+                  "caption": "Bayern",
+                  "value": "bay"
+                },
+                {
+                  "caption": "Berlin, Brandenburg",
+                  "value": "bbb"
+                },
+                {
+                  "caption": "Hessen",
+                  "value": "hes"
+                },
+                {
+                  "caption": "Mecklenburg-Vorpommern",
+                  "value": "mvp"
+                },
+                {
+                  "caption": "Niedersachsen, Bremen",
+                  "value": "nib"
+                },
+                {
+                  "caption": "Nordrhein-Westfalen",
+                  "value": "nrw"
+                },
+                {
+                  "caption": "Rheinland-Pfalz, Saarland",
+                  "value": "rps"
+                },
+                {
+                  "caption": "Sachsen",
+                  "value": "sac"
+                },
+                {
+                  "caption": "Sachsen-Anhalt",
+                  "value": "saa"
+                },
+                {
+                  "caption": "Schleswig-Holstein, Hamburg",
+                  "value": "shh"
+                },
+                {
+                  "caption": "Thüringen",
+                  "value": "thu"
+                }
+              ]
+            },
+            {
+              "type": "ValidationTextBox",
+              "name": "DwdWxURL",
+              "caption": "eigene Bildadresse (leer = Standard)"
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "F_DwdWarnMap",
+              "caption": "DWD-Unwetterkarte"
+            },
+            {
+              "type": "Select",
+              "name": "WarnMapMode",
+              "caption": "Darstellung",
+              "options": [
+                {
+                  "caption": "Karte um meinen Standort (Gemeinden)",
+                  "value": "wms"
+                },
+                {
+                  "caption": "fertiges DWD-Bild (Bundesland)",
+                  "value": "png"
+                }
+              ]
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "WarnMapKm",
+              "caption": "Ausschnitt",
+              "suffix": "km",
+              "minimum": 80,
+              "maximum": 900
+            },
+            {
+              "type": "ValidationTextBox",
+              "name": "WarnMapURL",
+              "caption": "eigene Bildadresse (leer = Standard)"
             }
           ]
         },

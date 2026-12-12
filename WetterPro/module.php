@@ -35,6 +35,8 @@ class WetterPro extends IPSModule
         'F_HourlyChart' => true, 'F_RadarLoop' => true, 'F_MiniTile' => true, 'F_Accuracy' => true, 'F_StationWatch' => true, 'F_HourlyTable' => true,
         // v2.0 weitere DWD-Daten
         'F_DwdStations' => true, 'F_DwdBio' => true, 'F_DwdUV' => true, 'F_History' => true, 'F_Satellite' => true,
+        // v2.4 fertige DWD-Bilder
+        'F_DwdFilm' => true, 'F_DwdWxMap' => true, 'F_DwdWarnMap' => true,
     ];
     private const POLLEN = ['Hasel', 'Erle', 'Esche', 'Birke', 'Graeser', 'Roggen', 'Beifuss', 'Ambrosia'];
     private const POLLEN_NAMES = ['Hasel' => 'Hasel', 'Erle' => 'Erle', 'Esche' => 'Esche', 'Birke' => 'Birke', 'Graeser' => 'Gräser', 'Roggen' => 'Roggen', 'Beifuss' => 'Beifuß', 'Ambrosia' => 'Ambrosia'];
@@ -137,12 +139,20 @@ class WetterPro extends IPSModule
         $this->RegisterPropertyInteger('RadarZoomDefault', 1);
         $this->RegisterPropertyString('MapTileURL', '');
         $this->RegisterPropertyString('MapSource', 'basemapde_grau');
+        $this->RegisterPropertyInteger('RadarForecastHours', 5);
         $this->RegisterPropertyInteger('DwdStationCount', 3);
         $this->RegisterPropertyInteger('DwdStationRadius', 30);
         $this->RegisterPropertyString('BioZone', 'auto');
         $this->RegisterPropertyString('UVCity', '');
         $this->RegisterPropertyInteger('SatelliteArea', 0);
         $this->RegisterPropertyString('SatelliteLayer', '');
+        $this->RegisterPropertyString('DwdImgRegion', 'auto');
+        $this->RegisterPropertyString('DwdFilmURL', '');
+        $this->RegisterPropertyString('DwdWxRegion', 'brd');
+        $this->RegisterPropertyString('DwdWxURL', '');
+        $this->RegisterPropertyString('WarnMapMode', 'wms');
+        $this->RegisterPropertyInteger('WarnMapKm', 250);
+        $this->RegisterPropertyString('WarnMapURL', '');
 
         $this->RegisterAttributeString('Climate', '');
         $this->RegisterAttributeInteger('ClimateTry', 0);
@@ -230,6 +240,7 @@ class WetterPro extends IPSModule
                 break;
             case 'RadarZoom':
                 $this->WriteAttributeInteger('RadarZoom', max(0, min(2, (int) $Value)));
+                $this->FetchModelGrid();
                 $this->Refresh(false);
                 break;
             case 'HourDay':
@@ -332,6 +343,7 @@ class WetterPro extends IPSModule
             $this->FetchClimate($lat, $lon);
         }
         $this->FetchDwdExtras($lat, $lon);
+        $this->FetchModelGrid();
         if (!$ok && $days === null) {
             $this->SetStatus(202);
         } elseif ($this->GetStatus() == 202) {
@@ -1155,6 +1167,9 @@ class WetterPro extends IPSModule
         $this->WriteAttributeString('Climate', json_encode($clim));
     }
 
+    private const DWD_THR = [0.1, 0.2, 0.4, 1, 2, 3, 5, 7.5, 10, 15, 30, 45, 75, 100, 150];
+    private const DWD_COL = ['#00ffff', '#00cc99', '#009933', '#4db300', '#99cc00', '#cce600', '#ffff00', '#ffc400', '#ff8900', '#ff4500', '#fe0000', '#e5004c', '#cc0098', '#6600cb', '#0000fe'];
+
     private function SummarizeRadar(array $j): array
     {
         $frames = $j['radar'];
@@ -1187,7 +1202,7 @@ class WetterPro extends IPSModule
         foreach ($grid as $row) {
             $s = '';
             foreach ($row as $v) {
-                $s .= (string) $this->RadarLevel($v * 0.12);
+                $s .= dechex($this->RadarLevel($v * 0.12));
             }
             $lv[] = $s;
         }
@@ -1212,7 +1227,7 @@ class WetterPro extends IPSModule
             foreach ($f['precipitation_5'] as $row) {
                 $s = '';
                 foreach ($row as $val) {
-                    $s .= (string) $this->RadarLevel($val * 0.12);
+                    $s .= dechex($this->RadarLevel($val * 0.12));
                 }
                 $rows[] = $s;
             }
@@ -1228,21 +1243,16 @@ class WetterPro extends IPSModule
         ];
     }
 
+    /** Stufe 0–15 nach der Farbskala der DWD-Radarkarte (gleiche Schwellen wie dort) */
     private function RadarLevel(float $mmh): int
     {
-        if ($mmh < 0.1) {
-            return 0;
+        $l = 0;
+        foreach (self::DWD_THR as $i => $t) {
+            if ($mmh >= $t) {
+                $l = $i + 1;
+            }
         }
-        if ($mmh < 0.5) {
-            return 1;
-        }
-        if ($mmh < 2) {
-            return 2;
-        }
-        if ($mmh < 5) {
-            return 3;
-        }
-        return $mmh < 10 ? 4 : 5;
+        return $l;
     }
 
     private function ProcessAlerts(array $alerts)
@@ -3179,15 +3189,15 @@ class WetterPro extends IPSModule
         if ($w == 0 || $h == 0) {
             return '';
         }
-        $colors = [1 => '#2f7fd8', 2 => '#38c172', 3 => '#f6c343', 4 => '#f08c2e', 5 => '#d63c3c'];
+        $colors = array_combine(range(1, 15), self::DWD_COL);
         $rects = '';
         foreach ($r['grid'] as $y => $row) {
             $len = strlen($row);
             $x = 0;
             while ($x < $len) {
-                $l = (int) $row[$x];
+                $l = hexdec($row[$x]);
                 $s = $x;
-                while ($x < $len && (int) $row[$x] == $l) {
+                while ($x < $len && hexdec($row[$x]) == $l) {
                     $x++;
                 }
                 if ($l > 0) {
@@ -3197,11 +3207,12 @@ class WetterPro extends IPSModule
         }
         $px = round((float) $r['px'], 1);
         $py = round((float) $r['py'], 1);
-        return '<svg viewBox="0 0 ' . $w . ' ' . $h . '" preserveAspectRatio="xMidYMid meet" style="width:100%;height:170px;display:block" role="img" aria-label="Regenradar">'
+        $k = max($w, $h) / 60;
+        return '<svg viewBox="0 0 ' . $w . ' ' . $h . '" preserveAspectRatio="xMidYMid meet" style="width:100%;height:auto;max-height:460px;display:block;border-radius:8px" role="img" aria-label="Regenradar">'
             . '<rect width="' . $w . '" height="' . $h . '" fill="var(--wp-radar,#1f2c22)"/>' . $rects
             . '<circle cx="' . $px . '" cy="' . $py . '" r="10" fill="none" stroke="#9fb0c2" stroke-width=".3" stroke-dasharray="1 1"/>'
             . '<circle cx="' . $px . '" cy="' . $py . '" r="20" fill="none" stroke="#9fb0c2" stroke-width=".3" stroke-dasharray="1 1"/>'
-            . '<circle cx="' . $px . '" cy="' . $py . '" r="1.2" fill="#fff"/><text x="1" y="4" font-size="3" fill="#9fb0c2">N ↑ · Ringe 10/20 km</text></svg>';
+            . '<circle cx="' . $px . '" cy="' . $py . '" r="' . round(1.1 * $k, 2) . '" fill="#fff"/><text x="' . round(.8 * $k, 2) . '" y="' . round(3 * $k, 2) . '" font-size="' . round(2.1 * $k, 2) . '" fill="#9fb0c2">N ↑ · Ringe 10/20 km</text></svg>' . $this->RadarLegendSmall();
     }
 
     private function Render(array $v)
@@ -3211,20 +3222,27 @@ class WetterPro extends IPSModule
         $dark = $mode == 2 ? !(($v['sun']['el'] ?? -1) > -6) : $mode == 0;
         $this->lightTheme = !$dark;
         $vars = $dark
-            ? '--wp-bg:#0b1118;--wp-card:#151f2b;--wp-card2:#1b2836;--wp-line:#223042;--wp-text:#e8eef5;--wp-mut:#9fb0c2;--wp-radar:#1f2c22'
-            : '--wp-bg:#eef1f5;--wp-card:#ffffff;--wp-card2:#f4f6f9;--wp-line:#dfe4ea;--wp-text:#1d2733;--wp-mut:#5d6a79;--wp-radar:#e3eee5';
+            ? '--wp-bg:#0b1118;--wp-card:#151f2b;--wp-card2:#1b2836;--wp-line:#223042;--wp-text:#e8eef5;--wp-mut:#9fb0c2;--wp-radar:#1a2430'
+            : '--wp-bg:#eef1f5;--wp-card:#ffffff;--wp-card2:#f4f6f9;--wp-line:#dfe4ea;--wp-text:#1d2733;--wp-mut:#5d6a79;--wp-radar:#dde3ea';
         $css = '<style>.wp{' . $vars . ';background:var(--wp-bg);color:var(--wp-text);font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:16px;display:flex;flex-direction:column;gap:14px;box-sizing:border-box}'
             . '.wp *{box-sizing:border-box}.wp .card{background:var(--wp-card);border:1px solid var(--wp-line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:9px;min-width:0}'
             . '.wp .lbl{font-size:11px;color:var(--wp-mut);text-transform:uppercase;letter-spacing:.06em;font-weight:600}'
             . '.wp .src{font-size:10px;color:var(--wp-mut);background:var(--wp-card2);border-radius:999px;padding:2px 8px;white-space:nowrap}'
             . '.wp .hd{display:flex;justify-content:space-between;align-items:center;gap:8px}.wp .row{display:flex;justify-content:space-between;gap:8px;font-size:13px}'
-            . '.wp .mut{color:var(--wp-mut)}.wp .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}'
+            . '.wp .mut{color:var(--wp-mut)}.wp .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px}'
             . '.wp .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px}.wp .kv b{display:block;font-size:19px;font-weight:600}'
             . '.wp .fc{display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:8px}'
             . '.wp .day{background:var(--wp-card2);border-radius:10px;padding:10px 6px;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;border:2px solid transparent}'
-            . '.wp .dst{display:grid;grid-template-columns:minmax(0,1.6fr) 64px minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center;font-size:13px;padding:6px 0;border-top:1px solid var(--wp-line)}.wp .dst.own{border-top:0;background:var(--wp-card2);border-radius:8px;padding:6px 8px}.wp .dst>b{text-align:right}'
+            . '.wp .dst{display:grid;grid-template-columns:minmax(0,1.5fr) 52px minmax(0,1fr) minmax(0,1fr);gap:6px;align-items:center;font-size:12px;line-height:1.25;padding:4px 0;border-top:1px solid var(--wp-line)}.wp .dst.own{border-top:0;background:var(--wp-card2);border-radius:8px;padding:6px 8px}.wp .dst>b{text-align:right}'
             . '.wp .hist{display:grid;grid-template-columns:40px minmax(0,1fr) auto auto;gap:10px;align-items:center;font-size:13px;padding:4px 0;border-top:1px solid var(--wp-line)}.wp .hist img,.wp .hist svg{width:34px!important;height:34px!important;margin:0!important}'
-            . '.wp .bio{display:grid;gap:6px 10px;font-size:13px;align-items:baseline}@media (min-width:1400px){.wp .grid>.w2{grid-column:span 2}}'
+            . '.wp .bio{display:grid;gap:6px 10px;font-size:13px;align-items:baseline}'
+            . '.wp .sec{display:flex;flex-direction:column;gap:8px;min-width:0}.wp .sech{font-size:13px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--wp-mut);display:flex;align-items:center;gap:10px;margin-top:6px}.wp .sech:after{content:"";flex:1;height:1px;background:var(--wp-line)}'
+            . '.wp .pair{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}@media (min-width:1400px){.wp .pair{grid-template-columns:repeat(auto-fit,minmax(0,1fr))}.wp .sec.wide>.grid{grid-template-columns:repeat(4,minmax(0,1fr))}.wp .sec.wide>.grid>.w3{grid-column:span 3}.wp .sec.wide>.grid>.w2{grid-column:span 2}}'
+            . '.wp .rsat{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}.wp .rsat.tri{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}.wp .dimg{position:relative;border-radius:12px;overflow:hidden;background:#0b1118;display:flex;align-items:center;justify-content:center}.wp .dimg img{width:100%;height:auto;display:block}.wp .dimg .fail{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;color:#9fb0c2;font-size:12px;padding:16px}'
+            . '.wp .wlg{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:11px}.wp .wlg i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:4px;vertical-align:-2px}.wp .rsat.one>.card{max-width:1100px;width:100%;justify-self:center}'
+            . '@media (min-width:900px){.wp .rsat.eq{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}'
+            . '@media (min-width:1400px){.wp .rsat.map{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}.wp .rsat.map .rgrid{grid-template-columns:minmax(0,1.6fr) minmax(220px,1fr)}}'
+            . '.wp .rlgs{display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:2px}.wp .rlgs span{display:flex;flex-direction:column;gap:3px;font-size:11px;font-weight:600;white-space:nowrap}.wp .rlgs i{display:block;height:12px;border-radius:2px}@media (min-width:1400px){.wp .grid>.w2{grid-column:span 2}}'
             . '.wp .day.tap{cursor:pointer}.wp .day.tap:hover{border-color:var(--wp-line)}.wp .day.sel{border-color:#2f7fd8}'
             . '.wp button{border:1px solid var(--wp-line);background:var(--wp-card);color:var(--wp-text);border-radius:999px;padding:6px 12px;font-family:inherit;font-weight:600;font-size:12px;cursor:pointer;min-height:32px}'
             . '.wp button.on{background:#2f7fd8;border-color:#2f7fd8;color:#fff}.wp .bar{height:7px;background:var(--wp-line);border-radius:6px;overflow:hidden}.wp .bar i{display:block;height:7px;border-radius:6px}.wp .photo .mut,.wp .photo .src,.wp .photo b[style*=color],.wp .photo div[style*=color]{color:#f1f5f9!important}.wp .photo .src{background:rgba(0,0,0,.35)}'
@@ -3346,28 +3364,53 @@ class WetterPro extends IPSModule
         if ($this->Feat('F_HourlyChart') && count($v['chart']) > 2) {
             $html .= $this->HourlyChart($v['chart']);
         }
-        // DWD-Radarkarte über die volle Breite
-        if ($this->Feat('F_Radar') && in_array($this->ReadPropertyString('RadarStyle'), ['dwdmap', 'both'])) {
-            $html .= $this->RadarDwdCard($v);
-        }
-        $html .= '<div class="grid">';
-
-        // Radar
-        $dwdMap = $this->Feat('F_Radar') && $this->ReadPropertyString('RadarStyle') == 'dwdmap';
-        if (!$dwdMap && ($this->Feat('F_Radar') || $this->Feat('F_Nowcast'))) {
-            $html .= '<div class="card"><div class="hd"><span class="lbl">Regenradar</span><span class="src">DWD RADOLAN' . (isset($v['radar']['ts']) ? ' · ' . date('H:i', $v['radar']['ts']) : '') . '</span></div>';
-            if ($this->Feat('F_Radar') && $v['radar']) {
-                $html .= ($this->Feat('F_RadarLoop') && count($v['radar']['loop'] ?? []) > 1) ? $this->RadarLoopSvg($v['radar']) : $this->RadarSvg($v['radar']);
-                $html .= $this->RadarTimeline($v['radar']['series'] ?? []);
+        // Regenradar mit Satellitenbild direkt daneben
+        $style = $this->ReadPropertyString('RadarStyle');
+        $hasRadar = $this->Feat('F_Radar');
+        $sat = $this->Feat('F_Satellite') ? $this->SatelliteCard() : '';
+        $compact = '';
+        if (($style != 'dwdmap' || !$hasRadar) && ($hasRadar || $this->Feat('F_Nowcast'))) {
+            $compact = '<div class="card"><div class="hd"><span class="lbl">Regenradar</span><span class="src">DWD RADOLAN' . (isset($v['radar']['ts']) ? ' · ' . date('H:i', $v['radar']['ts']) : '') . '</span></div>';
+            if ($hasRadar && $v['radar']) {
+                $compact .= ($this->Feat('F_RadarLoop') && count($v['radar']['loop'] ?? []) > 1) ? $this->RadarLoopSvg($v['radar']) : $this->RadarSvg($v['radar']);
+                $compact .= $this->RadarTimeline($v['radar']['series'] ?? []);
             }
-            $html .= '<div style="font-size:13px;font-weight:600">' . htmlspecialchars($v['nowcast']['text']) . '</div></div>';
+            $compact .= '<div style="font-size:13px;font-weight:600">' . htmlspecialchars($v['nowcast']['text']) . '</div></div>';
         }
-        // weitere DWD-Daten
-        $html .= $this->DwdCards($v);
-        if ($this->Feat('F_Satellite')) {
-            $html .= $this->SatelliteCard();
+        // Karten und Bilder nach Themen sammeln, dann gruppiert ausgeben
+        $bk = ['radar' => [], 'sat' => [], 'warn' => [], 'stations' => [], 'health' => [], 'home' => []];
+        if ($hasRadar && in_array($style, ['dwdmap', 'both'])) {
+            $bk['radar'][] = str_replace('<div class="card"><div class="hd"><span class="lbl">Regenradar · DWD', '<div class="card w3"><div class="hd"><span class="lbl">Regenradar · DWD', $this->RadarDwdCard($v));
         }
+        if ($this->Feat('F_DwdFilm')) {
+            $bk['radar'][] = $this->DwdFilmCard();
+        }
+        if ($compact !== '') {
+            $bk['radar'][] = str_replace('<div class="card">', '<div class="card w2">', $compact);
+        }
+        if ($sat !== '') {
+            $bk['sat'][] = $sat;
+        }
+        if ($this->Feat('F_DwdWxMap')) {
+            $bk['sat'][] = $this->DwdWxCard();
+        }
+        if ($this->Feat('F_DwdWarnMap')) {
+            $bk['warn'][] = $this->WarnMapCard($v);
+        }
+        $dc = $this->DwdCards($v);
+        foreach (['stations' => 'stations', 'history' => 'stations', 'bio' => 'health', 'uv' => 'health'] as $k => $g) {
+            if (($dc[$k] ?? '') !== '') {
+                $bk[$g][] = $dc[$k];
+            }
+        }
+        $cut = function (string $key, int $from) use (&$html, &$bk) {
+            if (strlen($html) > $from) {
+                $bk[$key][] = substr($html, $from);
+                $html = substr($html, 0, $from);
+            }
+        };
         // Pollen
+        $cp = strlen($html);
         if ($this->Feat('F_Pollen')) {
             $html .= '<div class="card"><div class="hd"><span class="lbl">Pollenflug</span><span class="src">' . htmlspecialchars($v['pollen']['source'] ?: '–') . '</span></div>';
             $pc = ['#3fb950', '#8bc34a', '#cddc39', '#ffeb3b', '#ffc107', '#fb8c00', '#e53935'];
@@ -3380,7 +3423,9 @@ class WetterPro extends IPSModule
             }
             $html .= '</div>';
         }
+        $cut('health', $cp);
         // Sonne & Mond
+        $cp = strlen($html);
         if ($this->Feat('F_SunMoon')) {
             $s = $v['sun'];
             $html .= '<div class="card"><div class="hd"><span class="lbl">Sonne &amp; Mond</span><span class="src">berechnet</span></div><div class="kv">'
@@ -3392,7 +3437,9 @@ class WetterPro extends IPSModule
                 . '<div style="font-size:13px"><b>' . $s['phase'] . '</b> · ' . $s['illum'] . ' %<br><span class="mut">Vollmond ' . date('d.m.', $s['nextFull']) . ' · Neumond ' . date('d.m.', $s['nextNew']) . '</span></div></div>'
                 . '<div class="mut" style="font-size:11px">Sonne: Azimut ' . $this->Fmt($s['az'], 0) . '° · Höhe ' . $this->Fmt($s['el'], 0) . '°</div></div>';
         }
+        $cut('home', $cp);
         // Luft & UV
+        $cp = strlen($html);
         if ($this->Feat('F_AirQuality') || $this->Feat('F_Dust')) {
             $a = $v['air'];
             $html .= '<div class="card"><div class="hd"><span class="lbl">Luftqualität</span><span class="src">Open-Meteo CAMS</span></div>';
@@ -3406,7 +3453,9 @@ class WetterPro extends IPSModule
             }
             $html .= '</div>';
         }
+        $cut('health', $cp);
         // Gesundheit
+        $cp = strlen($html);
         $w = $v['wx'];
         if ($this->Feat('F_Bio') || $this->Feat('F_Migraine') || $this->Feat('F_HeatCold')) {
             $html .= '<div class="card"><div class="hd"><span class="lbl">Gesundheit &amp; Biowetter</span><span class="src">berechnet</span></div>';
@@ -3423,7 +3472,9 @@ class WetterPro extends IPSModule
             }
             $html .= '</div>';
         }
+        $cut('health', $cp);
         // Frost / Gewitter
+        $cp = strlen($html);
         if ($this->Feat('F_Frost') || $this->Feat('F_Thunder') || $this->Feat('F_Lightning')) {
             $html .= '<div class="card"><div class="hd"><span class="lbl">Frost · Glätte · Gewitter</span><span class="src">Modell + Station</span></div>';
             if ($this->Feat('F_Frost')) {
@@ -3439,7 +3490,9 @@ class WetterPro extends IPSModule
             }
             $html .= '</div>';
         }
+        $cut('warn', $cp);
         // Garten & Haus
+        $cp = strlen($html);
         if ($this->Feat('F_Garden') || $this->Feat('F_Snow') || $this->Feat('F_LateFrost')) {
             $html .= '<div class="card"><div class="hd"><span class="lbl">Garten &amp; Haus</span><span class="src">Modell</span></div>';
             if ($this->Feat('F_Garden')) {
@@ -3457,7 +3510,9 @@ class WetterPro extends IPSModule
             }
             $html .= '</div>';
         }
+        $cut('home', $cp);
         // Heizung
+        $cp = strlen($html);
         if ($this->Feat('F_Heating')) {
             $h = $v['heat'];
             $html .= '<div class="card"><div class="hd"><span class="lbl">Heizung (Gas)</span><span class="src">Gradtagzahl ' . $this->Fmt($this->ReadPropertyFloat('HeatingIndoor'), 0) . '/' . $this->Fmt($this->ReadPropertyFloat('HeatingLimit'), 0) . '</span></div>'
@@ -3465,11 +3520,15 @@ class WetterPro extends IPSModule
                 . '<div class="row"><span>Heizempfehlung</span><b style="color:' . ($h['k'] > 0 ? '#ffb36b' : ($h['k'] < 0 ? '#5fb0ff' : 'inherit')) . '">' . htmlspecialchars($h['text']) . '</b></div>'
                 . '<div class="row"><span>Tagesmittel morgen / 3 Tage</span><b>' . $this->Fmt($h['tomorrow'], 1) . '° / ' . $this->Fmt($h['next3'], 1) . '°</b></div></div>';
         }
+        $cut('home', $cp);
         // Vorhersagegüte
+        $cp = strlen($html);
         if ($v['acc']['active']) {
             $html .= $this->AccuracyCard($v['acc'], $v['provider']);
         }
+        $cut('stations', $cp);
         // Hausautomation
+        $cp = strlen($html);
         if (count($v['auto'])) {
             $labels = ['Storm' => 'Sturmschutz Markise / Raffstore', 'Irrigation' => 'Bewässerung', 'Frost' => 'Frostschutz', 'Ice' => 'Glatteis Auffahrt',
                 'RainWarn' => 'Regen-/Fensterwarnung', 'Ventilate' => 'Lüftung (Taupunkt innen/außen)'];
@@ -3485,7 +3544,16 @@ class WetterPro extends IPSModule
             }
             $html .= '</div>';
         }
-        $html .= '</div>';
+        $cut('home', $cp);
+        $sec = function (string $title, array $cards, string $cls = '') {
+            return count($cards) ? '<div class="sec' . $cls . '"><div class="sech">' . $title . '</div><div class="grid">' . implode('', $cards) . '</div></div>' : '';
+        };
+        $html .= $sec('Radar &amp; Niederschlag', $bk['radar'], ' wide');
+        $pair = $sec('Satellit &amp; Wetterkarte', $bk['sat']) . $sec('Unwetter &amp; Warnungen', $bk['warn']);
+        $html .= $pair !== '' ? '<div class="pair">' . $pair . '</div>' : '';
+        $html .= $sec('Stationen &amp; Messwerte', $bk['stations']);
+        $html .= $sec('Gesundheit, Luft &amp; Pollen', $bk['health']);
+        $html .= $sec('Sonne, Garten &amp; Haus', $bk['home']);
         // Statistik
         if ($this->Feat('F_Statistics')) {
             $mx = max(1, max($st['months']));
@@ -3897,38 +3965,69 @@ class WetterPro extends IPSModule
             }
         }
 
-        // Radarbilder: letzte 2 h alle 10 min (der DWD liefert mit etwa 5–10 min Verzug)
+        // Bildfolge: letzte 2 h (Radar, alle 10 min), Radar-Prognose bis +2 h (alle 15 min), danach Modell-Prognose stündlich
         $last = intdiv(time(), 300) * 300 - 600;
-        $n = 13;
-        $step = 0.7;
-        $hold = 2.4;
-        $total = $n * $step + $hold;
+        $fcH = max(0, min(5, $this->ReadPropertyInteger('RadarForecastHours')));
         $wms = 'https://maps.dwd.de/geoserver/dwd/wms?service=WMS&amp;version=1.3.0&amp;request=GetMap&amp;layers=dwd:Niederschlagsradar&amp;styles=&amp;format=image/png&amp;transparent=true'
             . '&amp;crs=EPSG:3857&amp;bbox=' . implode(',', array_map(function ($b) {
                 return round($b);
             }, $bbox)) . '&amp;width=' . $VW . '&amp;height=' . $VH . '&amp;time=';
+        $list = [];
+        for ($i = 12; $i >= 0; $i--) {
+            $list[] = ['ts' => $last - $i * 600, 'k' => 'past'];
+        }
+        for ($m = 15; $m <= min(120, $fcH * 60); $m += 15) {
+            $list[] = ['ts' => $last + $m * 60, 'k' => 'radar'];
+        }
+        $mg = json_decode($this->GetBuffer('ModelGrid'), true);
+        if ($fcH > 2 && is_array($mg) && ($mg['zoom'] ?? -1) == $zoomSel) {
+            for ($h = 3; $h <= $fcH; $h++) {
+                $t = intdiv(time() + $h * 3600, 3600) * 3600;
+                $idx = array_search(date('Y-m-d\TH:00', $t), $mg['times']);
+                if ($idx !== false) {
+                    $list[] = ['ts' => $t, 'k' => 'model', 'idx' => (int) $idx];
+                }
+            }
+        }
+        $n = count($list);
+        $step = 0.7;
+        $holdIdx = 12; // „zuletzt“ gemessen
+        $total = $n * $step + 1.6 + 1.6;
         $kf = '';
         $labels = '';
         $frames = '';
         $ticks = '';
         $t0 = 0.0;
-        for ($i = 0; $i < $n; $i++) {
-            $ts = $last - ($n - 1 - $i) * 600;
-            $iso = gmdate('Y-m-d\TH:i:s\Z', $ts);
-            $alt = gmdate('Y-m-d\TH:i:s\Z', $ts - 300);
-            $dur = $step + ($i == $n - 1 ? $hold : 0);
+        $tc = ['past' => ['#2f4a66', '#2f7fd8'], 'radar' => ['rgba(246,195,67,.28)', '#f6c343'], 'model' => ['rgba(240,140,46,.28)', '#f08c2e']];
+        foreach ($list as $i => $f) {
+            $ts = $f['ts'];
+            $dur = $step + ($i == $holdIdx || $i == $n - 1 ? 1.6 : 0);
             $a = round($t0 / $total * 100, 3);
             $b = round(($t0 + $dur) / $total * 100, 3);
             $kf .= '@keyframes wpdf' . $i . '{0%{opacity:0}' . ($a > 0 ? $a . '%{opacity:0}' . ($a + 0.001) . '%{opacity:1}' : '0%{opacity:1}') . $b . '%{opacity:1}' . ($b < 100 ? ($b + 0.001) . '%{opacity:0}100%{opacity:0}' : '') . '}';
             $an = 'style="opacity:0;animation:wpdf' . $i . ' ' . round($total, 2) . 's linear infinite"';
-            // Fehlt ein Bild noch, wird das 5 min ältere genommen
-            $frames .= '<g ' . $an . '><image href="' . $wms . $iso . '" data-alt="' . $wms . $alt . '" onerror="if(!this.dataset.r){this.dataset.r=1;this.setAttribute(\'href\',this.dataset.alt);}" x="0" y="0" width="' . $VW . '" height="' . $VH . '" preserveAspectRatio="none" opacity=".85"/>'
-                . '</g>';
-            $labels .= '<span class="rtl" ' . $an . '>' . date('H:i', $ts) . ($i == $n - 1 ? ' <small>zuletzt</small>' : '') . '</span>';
-            $ticks .= '<i style="animation:wpdt' . $i . ' ' . round($total, 2) . 's linear infinite"></i>';
-            $kf .= '@keyframes wpdt' . $i . '{0%{background:#2f4a66}' . ($a > 0 ? $a . '%{background:#2f4a66}' . ($a + 0.001) . '%{background:#2f7fd8}' : '0%{background:#2f7fd8}') . $b . '%{background:#2f7fd8}' . ($b < 100 ? ($b + 0.001) . '%{background:#2f4a66}100%{background:#2f4a66}' : '') . '}';
+            if ($f['k'] == 'model') {
+                $frames .= '<g ' . $an . '><g filter="url(#wpmb)" opacity=".75">' . $this->ModelGridSvg($mg, $f['idx'], $VW, $VH) . '</g></g>';
+                $labels .= '<span class="rtl fm" ' . $an . '>ca. ' . date('H:i', $ts) . ' <small>Modell-Prognose</small></span>';
+            } else {
+                $iso = gmdate('Y-m-d\TH:i:s\Z', $ts);
+                $alt = gmdate('Y-m-d\TH:i:s\Z', $ts - 300);
+                // Fehlt ein Bild noch, wird das 5 min ältere genommen
+                $frames .= '<g ' . $an . '><image href="' . $wms . $iso . '" data-alt="' . $wms . $alt . '" onerror="if(!this.dataset.r){this.dataset.r=1;this.setAttribute(\'href\',this.dataset.alt);}" x="0" y="0" width="' . $VW . '" height="' . $VH . '" preserveAspectRatio="none"/></g>';
+                $labels .= '<span class="rtl' . ($f['k'] == 'radar' ? ' fr' : '') . '" ' . $an . '>' . date('H:i', $ts)
+                    . ($i == $holdIdx ? ' <small>zuletzt gemessen</small>' : ($f['k'] == 'radar' ? ' <small>Radar-Prognose</small>' : '')) . '</span>';
+            }
+            [$c0, $c1] = $tc[$f['k']];
+            $ticks .= '<i class="' . $f['k'] . '" style="animation:wpdt' . $i . ' ' . round($total, 2) . 's linear infinite"></i>';
+            $kf .= '@keyframes wpdt' . $i . '{0%{background:' . $c0 . '}' . ($a > 0 ? $a . '%{background:' . $c0 . '}' . ($a + 0.001) . '%{background:' . $c1 . '}' : '0%{background:' . $c1 . '}') . $b . '%{background:' . $c1 . '}' . ($b < 100 ? ($b + 0.001) . '%{background:' . $c0 . '}100%{background:' . $c0 . '}' : '') . '}';
             $t0 += $dur;
         }
+        $nRadar = count(array_filter($list, function ($f) {
+            return $f['k'] == 'radar';
+        }));
+        $nModel = $n - 13 - $nRadar;
+        $tlText = '2 h gemessen' . ($nRadar ? ' · ' . ($nRadar * 15 >= 60 ? $this->Fmt($nRadar * 15 / 60, $nRadar * 15 % 60 ? 1 : 0) . ' h' : ($nRadar * 15) . ' min') . ' Radar-Prognose' : '') . ($nModel ? ' · ' . $nModel . ' h Modell-Prognose' : '');
+        $tlEnd = $list[$n - 1]['ts'];
 
         // Ringe und Standort
         $pxkm = $VW / $kmWide;
@@ -3940,7 +4039,7 @@ class WetterPro extends IPSModule
             $labels .= '<span class="rrl" style="left:' . round(($hx + $r * .71) / $VW * 100, 2) . '%;top:' . round(($hy - $r * .71) / $VH * 100, 2) . '%;color:' . $rc[0] . ';text-shadow:0 0 3px ' . $rc[1] . ',0 0 3px ' . $rc[1] . '">' . $rk . ' km</span>';
         }
         $svg = '<svg viewBox="0 0 ' . $VW . ' ' . $VH . '" style="width:100%;height:100%;display:block" role="img" aria-label="Regenradar des DWD">'
-            . '<rect width="' . $VW . '" height="' . $VH . '" fill="' . ($dark && !$baseFilter ? '#262626' : '#e8e4dc') . '"/><g' . ($baseFilter ? ' style="filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)"' : '') . '>' . $tiles . '</g>'
+            . '<rect width="' . $VW . '" height="' . $VH . '" fill="' . ($dark && !$baseFilter ? '#262626' : '#e8e4dc') . '"/><defs><filter id="wpmb" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="' . round($VW / 30) . '"/></filter></defs><g' . ($baseFilter ? ' style="filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)"' : '') . '>' . $tiles . '</g>'
             . $frames . $rings
             . '<circle cx="' . $hx . '" cy="' . $hy . '" r="22" fill="none" stroke="#e53935" stroke-width="2" opacity=".55"/><circle cx="' . $hx . '" cy="' . $hy . '" r="11" fill="#e53935" stroke="#fff" stroke-width="4"/></svg>';
 
@@ -3983,14 +4082,15 @@ class WetterPro extends IPSModule
             . '.wp .rtl{position:absolute;top:10px;left:10px;background:rgba(11,17,24,.78);color:#fff;border-radius:8px;padding:4px 10px;font-size:16px;font-weight:700}.wp .rtl small{font-size:12px;font-weight:500;opacity:.8}'
             . '.wp .rrl{position:absolute;transform:translate(4px,-50%);font-size:13px;font-weight:700;white-space:nowrap}'
             . '.wp .rside{display:flex;flex-direction:column;gap:16px}.wp .rsp{display:flex;gap:2px;align-items:flex-end;height:56px;margin:4px 0 2px}.wp .rsp i{flex:1;border-radius:2px 2px 0 0}'
-            . '.wp .rtk{display:flex;gap:3px}.wp .rtk i{flex:1;height:8px;border-radius:3px;background:#2f4a66}'
+            . '.wp .rtk{display:flex;gap:3px}.wp .rtk i{flex:1;height:10px;border-radius:3px;background:#2f4a66}.wp .rtk i.radar{border:1.5px dashed #f6c343}.wp .rtk i.model{border:1.5px dotted #f08c2e}'
+            . '.wp .rtl.fr{color:#f6c343}.wp .rtl.fm{color:#f08c2e}'
             . '.wp .rlg{margin-top:8px;display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:2px}.wp .rlg div{display:flex;flex-direction:column;gap:4px;align-items:center}'
             . '.wp .rlg i{display:block;width:100%;height:18px;border-radius:3px}.wp .rlg span{font-size:12px;font-weight:600;white-space:nowrap}'
             . '@media (max-width:480px){.wp .rlg span{font-size:10px}.wp .rlg div:nth-child(even) span{visibility:hidden}}'
             . '@media (max-width:900px){.wp .rgrid{grid-template-columns:minmax(0,1fr)}}</style>';
-        return $css . '<div class="card"><div class="hd"><span class="lbl">Regenradar · DWD</span><span class="src">Niederschlagsradar · Schleife 2 h</span></div>'
+        return $css . '<div class="card"><div class="hd"><span class="lbl">Regenradar · DWD</span><span class="src">Niederschlagsradar' . ($fcH > 0 ? ' · 2 h zurück, ' . $fcH . ' h Prognose' : ' · Schleife 2 h') . '</span></div>'
             . '<div class="rgrid"><div style="display:flex;flex-direction:column;gap:8px;min-width:0"><div class="rmap">' . $svg . $labels . '</div>'
-            . '<div class="rtk">' . $ticks . '</div><div class="row mut" style="font-size:11px"><span>' . date('H:i', $last - 7200) . '</span><span>letzte 2 Stunden, alle 10 min</span><span>' . date('H:i', $last) . '</span></div></div>'
+            . '<div class="rtk">' . $ticks . '</div><div class="row mut" style="font-size:11px"><span>' . date('H:i', $last - 7200) . '</span><span>' . $tlText . '</span><span>' . date('H:i', $tlEnd) . '</span></div></div>'
             . $side . '</div><div class="mut" style="font-size:10px">Radar © Deutscher Wetterdienst (GeoNutzV) · Karte ' . $attrib . '</div></div>';
     }
 
@@ -4170,14 +4270,15 @@ class WetterPro extends IPSModule
         return $v;
     }
 
-    private function DwdCards(array $v): string
+    private function DwdCards(array $v): array
     {
         $d = $v['dwd'];
         $c = $v['c'];
         $html = '';
+        $out = [];
         // Stationen in der Nähe
         if ($this->Feat('F_DwdStations')) {
-            $html .= '<div class="card w2"><div class="hd"><span class="lbl">DWD-Stationen in der Nähe</span><span class="src">Messwerte</span></div>';
+            $html .= '<div class="card"><div class="hd"><span class="lbl">DWD-Stationen in der Nähe</span><span class="src">Messwerte</span></div>';
             if (count($d['stations']) == 0) {
                 $html .= '<span class="mut" style="font-size:12px">Noch keine Daten (Abruf alle 10 Minuten).</span>';
             }
@@ -4193,9 +4294,11 @@ class WetterPro extends IPSModule
             }
             $html .= '</div>';
         }
+        $out['stations'] = $html;
+        $html = '';
         // Biowetter DWD
         if ($this->Feat('F_DwdBio')) {
-            $html .= '<div class="card"><div class="hd"><span class="lbl">Biowetter · DWD</span><span class="src">' . htmlspecialchars(self::BIO_ZONES[$this->BioZone()] ?? '') . '</span></div>';
+            $html .= '<div class="card w2"><div class="hd"><span class="lbl">Biowetter · DWD</span><span class="src">' . htmlspecialchars(self::BIO_ZONES[$this->BioZone()] ?? '') . '</span></div>';
             if ($d['bio'] === null || count($d['bio']['periods']) == 0) {
                 $html .= '<span class="mut" style="font-size:12px">Noch keine Daten vom DWD.</span>';
             } else {
@@ -4207,12 +4310,12 @@ class WetterPro extends IPSModule
                         $names[(string) ($e['name'] ?? '')] = true;
                     }
                 }
-                $html .= '<div class="bio" style="grid-template-columns:minmax(0,1.3fr) repeat(' . count($per) . ',minmax(0,1fr))"><span></span>';
+                $html .= '<div class="bio" style="grid-template-columns:minmax(0,1.6fr) repeat(' . count($per) . ',minmax(0,1fr))"><span></span>';
                 foreach ($per as $p) {
                     $html .= '<span class="mut" style="font-size:11px;font-weight:600">' . htmlspecialchars(str_replace(['Nachmittag', 'Vormittag'], ['Nachm.', 'Vorm.'], (string) ($p['name'] ?? ''))) . '</span>';
                 }
                 foreach (array_keys($names) as $nm) {
-                    $html .= '<span>' . htmlspecialchars($nm) . '</span>';
+                    $html .= '<span>' . htmlspecialchars($this->BioShort($nm)) . '</span>';
                     foreach ($per as $p) {
                         $val = '';
                         foreach ($p['effect'] ?? [] as $e) {
@@ -4235,6 +4338,8 @@ class WetterPro extends IPSModule
             }
             $html .= '</div>';
         }
+        $out['bio'] = $html;
+        $html = '';
         // UV DWD
         if ($this->Feat('F_DwdUV')) {
             $html .= '<div class="card"><div class="hd"><span class="lbl">UV-Index · DWD</span><span class="src">' . htmlspecialchars($d['uv']['city'] ?? '–') . '</span></div>';
@@ -4253,6 +4358,8 @@ class WetterPro extends IPSModule
             }
             $html .= '</div>';
         }
+        $out['uv'] = $html;
+        $html = '';
         // Rückblick
         if ($this->Feat('F_History')) {
             $html .= '<div class="card"><div class="hd"><span class="lbl">Heute vor … Jahren</span><span class="src">DWD-Messungen</span></div>';
@@ -4269,7 +4376,129 @@ class WetterPro extends IPSModule
             }
             $html .= '</div>';
         }
-        return $html;
+        $out['history'] = $html;
+        return $out;
+    }
+
+    /** Lange DWD-Bezeichnungen der Biowetter-Wirkungen kürzen */
+    private function BioShort(string $n): string
+    {
+        $n = trim(preg_replace('/^(Wettereinfluss|Einfluss|Wetterbedingte[rn]?|Gefährdung)\s+(auf|für)\s+(das|die|den|der)?\s*/iu', '', $n));
+        $map = ['allgemeine Befinden' => 'Befinden', 'allgemeines Befinden' => 'Befinden', 'Allgemeine Befindlichkeit' => 'Befinden',
+            'Herz und Kreislauf' => 'Herz/Kreislauf', 'Herz-Kreislauf-System' => 'Herz/Kreislauf', 'Thermische Belastung' => 'Wärmebelastung'];
+        foreach ($map as $k => $r) {
+            if (mb_strtolower($n) == mb_strtolower($k)) {
+                return $r;
+            }
+        }
+        return mb_strtoupper(mb_substr($n, 0, 1)) . mb_substr($n, 1);
+    }
+
+    private const DWD_REGIONS = ['brd' => 'Deutschland', 'baw' => 'Baden-Württemberg', 'bay' => 'Bayern', 'bbb' => 'Berlin, Brandenburg', 'hes' => 'Hessen',
+        'mvp' => 'Mecklenburg-Vorpommern', 'nib' => 'Niedersachsen, Bremen', 'nrw' => 'Nordrhein-Westfalen', 'rps' => 'Rheinland-Pfalz, Saarland',
+        'sac' => 'Sachsen', 'saa' => 'Sachsen-Anhalt', 'shh' => 'Schleswig-Holstein, Hamburg', 'thu' => 'Thüringen'];
+
+    /** Bundesland-Kürzel der DWD-Bilder: aus dem Formular oder grob aus dem Standort (nächster Bezugspunkt) */
+    private function DwdRegion(string $prop = 'DwdImgRegion'): string
+    {
+        $r = $this->ReadPropertyString($prop);
+        if ($r !== '' && $r != 'auto' && isset(self::DWD_REGIONS[$r])) {
+            return $r;
+        }
+        $ll = $this->GetLatLon();
+        if ($ll === null) {
+            return 'brd';
+        }
+        $pts = ['baw' => [[48.78, 9.18], [48.0, 7.85], [47.75, 9.6], [49.4, 8.7], [49.1, 9.9]], 'bay' => [[48.14, 11.58], [49.45, 11.08], [49.79, 9.95], [48.4, 10.9], [49.0, 12.1], [48.57, 13.43], [50.3, 11.9]],
+            'bbb' => [[52.52, 13.4], [52.4, 13.06], [51.76, 14.33], [52.9, 13.8], [53.0, 12.3]], 'hes' => [[50.11, 8.68], [51.31, 9.48], [50.58, 8.67], [50.55, 9.68], [49.87, 8.65], [50.08, 8.24]],
+            'mvp' => [[54.09, 12.13], [53.63, 11.4], [53.56, 13.26], [54.3, 13.1]], 'nib' => [[52.37, 9.73], [53.08, 8.8], [53.14, 8.21], [52.27, 8.05], [51.54, 9.93], [52.27, 10.52], [53.25, 10.4]],
+            'nrw' => [[51.23, 6.78], [51.51, 7.47], [50.94, 6.96], [51.96, 7.63], [52.02, 8.53], [50.73, 7.1], [51.2, 8.3]], 'rps' => [[50.0, 8.27], [49.75, 6.64], [50.36, 7.6], [49.44, 7.77], [49.24, 6.99], [49.0, 8.1]],
+            'sac' => [[51.05, 13.74], [51.34, 12.37], [50.83, 12.92], [51.18, 14.42]], 'saa' => [[52.13, 11.62], [51.48, 11.97], [51.84, 12.24], [52.6, 11.85]],
+            'shh' => [[53.55, 9.99], [54.32, 10.12], [54.78, 9.44], [53.87, 10.69]], 'thu' => [[50.98, 11.03], [50.93, 11.59], [50.6, 10.7], [51.35, 10.5]]];
+        $best = 'brd';
+        $bd = 1e9;
+        foreach ($pts as $k => $list) {
+            foreach ($list as $p) {
+                $d = ($p[0] - $ll[0]) ** 2 + (($p[1] - $ll[1]) * cos(deg2rad($ll[0]))) ** 2;
+                if ($d < $bd) {
+                    $bd = $d;
+                    $best = $k;
+                }
+            }
+        }
+        return $best;
+    }
+
+    /** Bild vom DWD mit Ersatzbild und Hinweis, falls beides nicht lädt */
+    private function DwdImg(string $url, string $alt, string $fallback, string $title): string
+    {
+        $t = intdiv(time(), 300);
+        $url .= (strpos($url, '?') === false ? '?' : '&amp;') . 't=' . $t;
+        $fb = $fallback !== '' ? $fallback . (strpos($fallback, '?') === false ? '?' : '&amp;') . 't=' . $t : '';
+        return '<div class="dimg"><img src="' . $url . '" alt="' . htmlspecialchars($title) . '" loading="lazy"' . ($fb !== '' ? ' data-alt="' . $fb . '"' : '')
+            . ' onerror="if(this.dataset.alt&amp;&amp;!this.dataset.r){this.dataset.r=1;this.src=this.dataset.alt;}else{this.style.display=\'none\';this.nextSibling.style.display=\'flex\';}">'
+            . '<span class="fail">' . htmlspecialchars($alt) . '</span></div>';
+    }
+
+    /** Radarfilm des DWD (fertige Animation als GIF, läuft ohne Skript) */
+    private function DwdFilmCard(): string
+    {
+        $reg = $this->DwdRegion();
+        $own = trim($this->ReadPropertyString('DwdFilmURL'));
+        $url = $own !== '' ? htmlspecialchars($own) : 'https://www.dwd.de/DWD/wetter/radar/radfilm_' . $reg . '_akt.gif';
+        $fb = 'https://www.dwd.de/DWD/wetter/radar/rad_' . $reg . '_akt.jpg';
+        return '<div class="card"><div class="hd"><span class="lbl">Radarfilm · DWD</span><span class="src">' . htmlspecialchars(self::DWD_REGIONS[$reg] ?? $reg) . ' · letzte 2 h</span></div>'
+            . $this->DwdImg($url, 'Radarfilm vom DWD nicht erreichbar. Im Formular eine andere Region oder eine eigene Bildadresse eintragen.', $fb, 'DWD-Radarfilm')
+            . '<div class="mut" style="font-size:10px">Quelle: Deutscher Wetterdienst</div></div>';
+    }
+
+    /** Wetterkarte "aktuelles Wetter" des DWD (Temperaturen, Wetter, Warnsymbole) */
+    private function DwdWxCard(): string
+    {
+        $reg = $this->DwdRegion('DwdWxRegion');
+        $own = trim($this->ReadPropertyString('DwdWxURL'));
+        $url = $own !== '' ? htmlspecialchars($own) : 'https://www.dwd.de/DWD/wetter/aktuell/deutschland/bilder/wx_' . $reg . '_akt.jpg';
+        $fb = $reg != 'brd' && $own === '' ? 'https://www.dwd.de/DWD/wetter/aktuell/deutschland/bilder/wx_brd_akt.jpg' : '';
+        return '<div class="card"><div class="hd"><span class="lbl">Wetter aktuell · DWD</span><span class="src">' . htmlspecialchars(self::DWD_REGIONS[$reg] ?? $reg) . ' · Temperaturen</span></div>'
+            . $this->DwdImg($url, 'Wetterkarte vom DWD nicht erreichbar.', $fb, 'DWD-Wetterkarte')
+            . '<div class="mut" style="font-size:10px">Quelle: Deutscher Wetterdienst</div></div>';
+    }
+
+    /** Unwetter-Warnkarte: eigene Region als Karte (DWD-WMS über basemap.de) oder fertiges DWD-Bild */
+    private function WarnMapCard(array $v): string
+    {
+        $mode = $this->ReadPropertyString('WarnMapMode');
+        $reg = $this->DwdRegion();
+        $own = trim($this->ReadPropertyString('WarnMapURL'));
+        $n = count($v['alerts']['list'] ?? []);
+        $head = '<div class="card"><div class="hd"><span class="lbl">Unwetterkarte · DWD</span><span class="src">' . ($n > 0 ? $n . ' Warnung' . ($n > 1 ? 'en' : '') . ' für dich' : 'keine Warnung für dich') . '</span></div>';
+        $legend = '<div class="wlg"><span><i style="background:#ffff00"></i>Wetterwarnung</span><span><i style="background:#ff9900"></i>markantes Wetter</span><span><i style="background:#ff0000"></i>Unwetter</span><span><i style="background:#ad0000"></i>extremes Unwetter</span><span><i style="background:#cc99ff"></i>Hitze</span></div>';
+        if ($own !== '' || $mode == 'png') {
+            $code = $reg == 'brd' ? 'de' : $reg;
+            $url = $own !== '' ? htmlspecialchars($own) : 'https://www.dwd.de/DWD/warnungen/warnapp_gemeinden/json/warnungen_gemeinde_map_' . $code . '.png';
+            return $head . $this->DwdImg($url, 'Warnkarte vom DWD nicht erreichbar.', $code != 'de' ? 'https://www.dwd.de/DWD/warnungen/warnapp_gemeinden/json/warnungen_gemeinde_map_de.png' : '', 'DWD-Warnkarte')
+                . $legend . '<div class="mut" style="font-size:10px">Quelle: Deutscher Wetterdienst</div></div>';
+        }
+        // Karte um den Standort: Warnungen der Gemeinden (Ersatz: Landkreise) über basemap.de grau
+        $ll = $this->GetLatLon() ?? [51.16, 10.45];
+        $R = 6378137.0;
+        $W = 1000;
+        $H = 750;
+        $km = max(80, min(900, $this->ReadPropertyInteger('WarnMapKm')));
+        $res = $km * 1000 / cos(deg2rad($ll[0])) / $W;
+        $cx = $R * deg2rad($ll[1]);
+        $cy = $R * log(tan(M_PI / 4 + deg2rad($ll[0]) / 2));
+        $bb = implode(',', [round($cx - $W / 2 * $res), round($cy - $H / 2 * $res), round($cx + $W / 2 * $res), round($cy + $H / 2 * $res)]);
+        $base = 'https://sgx.geodatenzentrum.de/wms_basemapde?SERVICE=WMS&amp;VERSION=1.3.0&amp;REQUEST=GetMap&amp;STYLES=&amp;FORMAT=image/png&amp;CRS=EPSG:3857&amp;BBOX=' . $bb . '&amp;WIDTH=' . $W . '&amp;HEIGHT=' . $H . '&amp;LAYERS=';
+        $wms = 'https://maps.dwd.de/geoserver/dwd/wms?service=WMS&amp;version=1.3.0&amp;request=GetMap&amp;styles=&amp;format=image/png&amp;transparent=true&amp;crs=EPSG:3857&amp;bbox=' . $bb . '&amp;width=' . $W . '&amp;height=' . $H . '&amp;t=' . intdiv(time(), 300) . '&amp;layers=';
+        $dark = !$this->lightTheme;
+        return $head . '<div style="position:relative;border-radius:12px;overflow:hidden;aspect-ratio:4/3;background:#e8e4dc">'
+            . '<img src="' . $base . 'de_basemapde_web_raster_grau" data-alt="' . $base . 'de_basemapde_web_raster_farbe" onerror="if(!this.dataset.r){this.dataset.r=1;this.src=this.dataset.alt;}" alt="" style="position:absolute;inset:0;width:100%;height:100%;' . ($dark ? 'filter:invert(1) hue-rotate(180deg) brightness(.85)' : '') . '">'
+            . '<img src="' . $wms . 'dwd:Warnungen_Gemeinden" data-alt="' . $wms . 'dwd:Warnungen_Landkreise" onerror="if(!this.dataset.r){this.dataset.r=1;this.src=this.dataset.alt;}else{this.style.display=\'none\';}" alt="Warnungen" style="position:absolute;inset:0;width:100%;height:100%;opacity:.7">'
+            . '<img src="' . $wms . 'dwd:Warngebiete_Kreise" onerror="this.style.display=\'none\'" alt="" style="position:absolute;inset:0;width:100%;height:100%;opacity:.5">'
+            . '<span style="position:absolute;left:50%;top:50%;width:14px;height:14px;margin:-7px;border-radius:50%;background:#2f7fd8;border:3px solid #fff;box-shadow:0 0 0 1px #1d2733"></span>'
+            . '<span style="position:absolute;left:8px;bottom:8px;background:rgba(0,0,0,.6);color:#fff;font-size:11px;padding:2px 8px;border-radius:6px">' . $km . ' km Ausschnitt · ' . date('H:i') . '</span></div>'
+            . $legend . '<div class="mut" style="font-size:10px">Warnungen © Deutscher Wetterdienst · Karte © GeoBasis-DE / BKG (basemap.de)</div></div>';
     }
 
     /** Satellitenbild des DWD (Meteosat, Tag sichtbar / Nacht Infrarot) mit Ländergrenzen */
@@ -4292,10 +4521,113 @@ class WetterPro extends IPSModule
         $url = 'https://maps.dwd.de/geoserver/dwd/wms?service=WMS&amp;version=1.3.0&amp;request=GetMap&amp;styles=&amp;format=image/jpeg'
             . '&amp;layers=' . urlencode($this->ReadPropertyString('SatelliteLayer') ?: 'dwd:Satellite_meteosat_1km_euat_rgb_day_hrv_and_night_ir108_3h') . ',dwd:Laender'
             . '&amp;crs=EPSG:3857&amp;bbox=' . implode(',', $bbox) . '&amp;width=' . $W . '&amp;height=' . $H . '&amp;t=' . intdiv(time(), 900);
-        return '<div class="card w2"><div class="hd"><span class="lbl">Satellitenbild · DWD</span><span class="src">Meteosat · tagsüber sichtbar, nachts Infrarot</span></div>'
+        return '<div class="card sat"><div class="hd"><span class="lbl">Satellitenbild · DWD</span><span class="src">Meteosat · tagsüber sichtbar, nachts Infrarot</span></div>'
             . '<div style="position:relative;border-radius:12px;overflow:hidden;aspect-ratio:16/10;background:#0b1118"><img src="' . $url . '" alt="Satellitenbild" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block">'
             . '<span style="position:absolute;left:' . $hx . '%;top:' . $hy . '%;width:14px;height:14px;margin:-7px;border-radius:50%;background:#e53935;border:3px solid #fff"></span></div>'
             . '<div class="mut" style="font-size:10px">© Deutscher Wetterdienst, EUMETSAT</div></div>';
+    }
+
+    /** Kartenausschnitt der Radarkarte in Web-Mercator: [bbox, Meter je Pixel, km Breite] */
+    private function RadarExtent(int $zoomSel, int $VW = 1000, int $VH = 625): array
+    {
+        [$lat, $lon] = $this->GetLatLon() ?? [51.16, 10.45];
+        $R = 6378137.0;
+        $kmWide = [0 => 60, 1 => 220, 2 => 950][$zoomSel] ?? 220;
+        if ($zoomSel == 2) {
+            $lat = 51.2;
+            $lon = 10.45;
+        }
+        $res = $kmWide * 1000 / cos(deg2rad($lat)) / $VW;
+        $cx = $R * deg2rad($lon);
+        $cy = $R * log(tan(M_PI / 4 + deg2rad($lat) / 2));
+        return [[$cx - $VW / 2 * $res, $cy - $VH / 2 * $res, $cx + $VW / 2 * $res, $cy + $VH / 2 * $res], $res, $kmWide];
+    }
+
+    /** Niederschlags-Modellprognose (ICON-D2 über Open-Meteo) als Raster für die Stunden nach der Radar-Prognose */
+    private function FetchModelGrid()
+    {
+        if (!$this->Feat('F_Radar') || !in_array($this->ReadPropertyString('RadarStyle'), ['dwdmap', 'both']) || $this->ReadPropertyInteger('RadarForecastHours') <= 2) {
+            return;
+        }
+        $zoomSel = $this->ReadAttributeInteger('RadarZoom');
+        if ($zoomSel < 0 || $zoomSel > 2) {
+            $zoomSel = $this->ReadPropertyInteger('RadarZoomDefault');
+        }
+        $old = json_decode($this->GetBuffer('ModelGrid'), true);
+        if (is_array($old) && ($old['zoom'] ?? -1) == $zoomSel && time() - ($old['_ts'] ?? 0) < 3600) {
+            return;
+        }
+        [$bbox] = $this->RadarExtent($zoomSel);
+        $R = 6378137.0;
+        $nx = 12;
+        $ny = 8;
+        $lats = [];
+        $lons = [];
+        for ($j = 0; $j < $ny; $j++) {
+            for ($i = 0; $i < $nx; $i++) {
+                $x = $bbox[0] + ($i + .5) / $nx * ($bbox[2] - $bbox[0]);
+                $y = $bbox[3] - ($j + .5) / $ny * ($bbox[3] - $bbox[1]);
+                $lons[] = round(rad2deg($x / $R), 3);
+                $lats[] = round(rad2deg(2 * atan(exp($y / $R)) - M_PI / 2), 3);
+            }
+        }
+        $j = $this->HttpGetJson('https://api.open-meteo.com/v1/forecast?latitude=' . implode(',', $lats) . '&longitude=' . implode(',', $lons)
+            . '&hourly=precipitation&models=icon_seamless&forecast_hours=8&timezone=' . urlencode(date_default_timezone_get()), 25);
+        if (!is_array($j)) {
+            return;
+        }
+        if (isset($j['hourly'])) {
+            $j = [$j];
+        }
+        if (count($j) != $nx * $ny || !isset($j[0]['hourly']['time'])) {
+            return;
+        }
+        $vals = [];
+        foreach ($j[0]['hourly']['time'] as $t => $_) {
+            $row = [];
+            foreach ($j as $k => $p) {
+                $row[] = round((float) ($p['hourly']['precipitation'][$t] ?? 0), 1);
+            }
+            $vals[] = $row;
+        }
+        $this->SetBuffer('ModelGrid', json_encode(['_ts' => time(), 'zoom' => $zoomSel, 'nx' => $nx, 'ny' => $ny, 'times' => $j[0]['hourly']['time'], 'vals' => $vals]));
+    }
+
+    private function ModelGridSvg(array $mg, int $idx, int $VW, int $VH): string
+    {
+        $thr = [0.1, 0.2, 0.4, 1, 2, 3, 5, 7.5, 10, 15, 30, 45, 75, 100, 150];
+        $col = ['#00ffff', '#00cc99', '#009933', '#4db300', '#99cc00', '#cce600', '#ffff00', '#ffc400', '#ff8900', '#ff4500', '#fe0000', '#e5004c', '#cc0098', '#6600cb', '#0000fe'];
+        $nx = (int) $mg['nx'];
+        $ny = (int) $mg['ny'];
+        $cw = $VW / $nx;
+        $ch = $VH / $ny;
+        $out = '';
+        foreach ($mg['vals'][$idx] ?? [] as $k => $v) {
+            if ($v < 0.1) {
+                continue;
+            }
+            $c = 0;
+            foreach ($thr as $ti => $tv) {
+                if ($v >= $tv) {
+                    $c = $ti;
+                }
+            }
+            $i = $k % $nx;
+            $j = intdiv($k, $nx);
+            $out .= '<rect x="' . round($i * $cw - 2, 1) . '" y="' . round($j * $ch - 2, 1) . '" width="' . round($cw + 4, 1) . '" height="' . round($ch + 4, 1) . '" fill="' . $col[$c] . '"/>';
+        }
+        return $out;
+    }
+
+    /** Legende in der DWD-Farbskala (mm/h) für das kompakte Radar */
+    private function RadarLegendSmall(): string
+    {
+        $html = '<div class="rlgs">';
+        foreach (self::DWD_COL as $i => $c) {
+            $t = self::DWD_THR[$i];
+            $html .= '<span><i style="background:' . $c . '"></i>' . (in_array($i, [0, 3, 6, 9, 12, 14]) ? str_replace('.', ',', (string) $t) : '&nbsp;') . '</span>';
+        }
+        return $html . '</div><div class="mut" style="font-size:10px;text-align:right">mm/h · gleiche Farben wie die DWD-Karte</div>';
     }
 
     /** Radarschleife der letzten 2 Stunden (plus Kurzfrist-Prognose), läuft per CSS ohne Skript */
@@ -4308,7 +4640,8 @@ class WetterPro extends IPSModule
         if ($w == 0 || $h == 0 || $n < 2) {
             return $this->RadarSvg($r);
         }
-        $colors = [1 => '#2f7fd8', 2 => '#38c172', 3 => '#f6c343', 4 => '#f08c2e', 5 => '#d63c3c'];
+        $colors = array_combine(range(1, 15), self::DWD_COL);
+        $k = max($w, $h) / 60; // Beschriftung im Verhältnis zur Rastergröße
         $step = 0.7;
         $hold = 2.1; // aktuelles Bild länger zeigen
         $total = $n * $step + $hold;
@@ -4331,9 +4664,9 @@ class WetterPro extends IPSModule
                 $len = strlen($row);
                 $xx = 0;
                 while ($xx < $len) {
-                    $l = (int) $row[$xx];
+                    $l = hexdec($row[$xx]);
                     $s0 = $xx;
-                    while ($xx < $len && (int) $row[$xx] == $l) {
+                    while ($xx < $len && hexdec($row[$xx]) == $l) {
                         $xx++;
                     }
                     if ($l > 0) {
@@ -4347,23 +4680,19 @@ class WetterPro extends IPSModule
             }
             $label = date('H:i', $f['ts']) . ($f['fc'] ? ' Prognose' : ($i == $curIdx ? ' jetzt' : ''));
             $px = round($i / max(1, $n - 1) * ($w - 2) + 1, 2);
-            $g .= '<rect x="0" y="' . ($h - 1.6) . '" width="' . $px . '" height="1.6" fill="' . ($f['fc'] ? '#f6c343' : '#2f7fd8') . '"/>'
-                . '<rect x="' . ($w - ($f['fc'] ? 22.5 : 17)) . '" y="0.8" width="' . ($f['fc'] ? 21.7 : 16.2) . '" height="4.4" rx="1" fill="rgba(0,0,0,.55)"/><text x="' . ($w - 1.6) . '" y="4.1" font-size="3" text-anchor="end" fill="' . ($f['fc'] ? '#f6c343' : '#fff') . '">' . $label . '</text>';
+            $g .= '<rect x="0" y="' . round($h - 1.2 * $k, 2) . '" width="' . $px . '" height="' . round(1.2 * $k, 2) . '" fill="' . ($f['fc'] ? '#f6c343' : '#2f7fd8') . '"/>'
+                . '<rect x="' . round($w - ($f['fc'] ? 16 : 12) * $k, 2) . '" y="' . round(0.6 * $k, 2) . '" width="' . round(($f['fc'] ? 15.4 : 11.4) * $k, 2) . '" height="' . round(3.2 * $k, 2) . '" rx="' . round(0.7 * $k, 2) . '" fill="rgba(0,0,0,.55)"/><text x="' . round($w - 1.1 * $k, 2) . '" y="' . round(3 * $k, 2) . '" font-size="' . round(2.1 * $k, 2) . '" text-anchor="end" fill="' . ($f['fc'] ? '#f6c343' : '#fff') . '">' . $label . '</text>';
             $groups .= '<g style="opacity:0;animation:wprf' . $i . ' ' . round($total, 2) . 's linear infinite">' . $g . '</g>';
             $t0 += $dur;
         }
         $px = round((float) $r['px'], 1);
         $py = round((float) $r['py'], 1);
-        return '<style>' . $kf . '</style><svg viewBox="0 0 ' . $w . ' ' . $h . '" preserveAspectRatio="xMidYMid meet" style="width:100%;height:190px;display:block;border-radius:8px" role="img" aria-label="Regenradar Animation">'
+        return '<style>' . $kf . '</style><svg viewBox="0 0 ' . $w . ' ' . $h . '" preserveAspectRatio="xMidYMid meet" style="width:100%;height:auto;max-height:460px;display:block;border-radius:8px" role="img" aria-label="Regenradar Animation">'
             . '<rect width="' . $w . '" height="' . $h . '" style="fill:var(--wp-radar,#1f2c22)"/>' . $groups
             . '<circle cx="' . $px . '" cy="' . $py . '" r="10" fill="none" stroke="#9fb0c2" stroke-width=".3" stroke-dasharray="1 1"/>'
             . '<circle cx="' . $px . '" cy="' . $py . '" r="20" fill="none" stroke="#9fb0c2" stroke-width=".3" stroke-dasharray="1 1"/>'
-            . '<circle cx="' . $px . '" cy="' . $py . '" r="1.2" fill="#fff" stroke="#1d2733" stroke-width=".3"/><text x="1" y="4" font-size="3" fill="#9fb0c2">N ↑ · 10/20 km</text></svg>'
-            . '<div class="row mut" style="font-size:10px"><span>letzte 2 h + 1 h Prognose</span><span style="white-space:nowrap"><i style="display:inline-block;width:8px;height:8px;background:#2f7fd8;border-radius:2px"></i> leicht '
-            . '<i style="display:inline-block;width:8px;height:8px;background:#38c172;border-radius:2px"></i> '
-            . '<i style="display:inline-block;width:8px;height:8px;background:#f6c343;border-radius:2px"></i> '
-            . '<i style="display:inline-block;width:8px;height:8px;background:#f08c2e;border-radius:2px"></i> '
-            . '<i style="display:inline-block;width:8px;height:8px;background:#d63c3c;border-radius:2px"></i> stark</span></div>';
+            . '<circle cx="' . $px . '" cy="' . $py . '" r="' . round(1.1 * $k, 2) . '" fill="#fff" stroke="#1d2733" stroke-width="' . round(.3 * $k, 2) . '"/><text x="' . round(.8 * $k, 2) . '" y="' . round(3 * $k, 2) . '" font-size="' . round(2.1 * $k, 2) . '" fill="#9fb0c2">N ↑ · 10/20 km</text></svg>'
+            . '<div class="mut" style="font-size:11px">letzte 2 h + 1 h Prognose</div>' . $this->RadarLegendSmall();
     }
 
     private function AccuracyCard(array $a, string $provider): string
