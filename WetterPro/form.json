@@ -270,6 +270,11 @@
           ]
         },
         {
+          "type": "CheckBox",
+          "name": "PressFromAbs",
+          "caption": "Luftdruck aus dem Absolutdruck der Station und der Standorthöhe berechnen (nur nötig, wenn der Relativdruck der Konsole falsch eingestellt ist)"
+        },
+        {
           "type": "RowLayout",
           "items": [
             {

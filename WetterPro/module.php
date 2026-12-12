@@ -74,6 +74,7 @@ class WetterPro extends IPSModule
         $this->RegisterPropertyString('WUStationID', '');
         $this->RegisterPropertyString('HookKey', '');
         $this->RegisterPropertyBoolean('HookLocalOnly', true);
+        $this->RegisterPropertyBoolean('PressFromAbs', false);
         foreach (['Temperature', 'Humidity', 'Pressure', 'WindSpeed', 'WindGust', 'WindDir', 'RainRate', 'RainDay', 'Radiation', 'UV',
             'LightningDist', 'LightningCount', 'IndoorTemp', 'IndoorHumidity'] as $v) {
             $this->RegisterPropertyInteger('Var_' . $v, 0);
@@ -607,6 +608,11 @@ class WetterPro extends IPSModule
             'temp'  => $fToC($f('tempf')),
             'hum'   => $f('humidity'),
             'press' => $inHg($f('baromrelin') ?? $f('baromin')),
+            'pressAbs' => $inHg($f('baromabsin') ?? $f('absbaromin')),
+            'rainWeek' => $inch($f('weeklyrainin')),
+            'rainMonth' => $inch($f('monthlyrainin')),
+            'rainYear' => $inch($f('yearlyrainin')),
+            'lux' => $f('lux') ?? $f('light'),
             'wind'  => $mph($f('windspeedmph')),
             'gust'  => $mph($f('windgustmph')),
             'dir'   => $f('winddir'),
@@ -615,12 +621,17 @@ class WetterPro extends IPSModule
             'rad'   => $f('solarradiation'),
             'uv'    => $f('uv') ?? $f('UV'),
             'inTemp' => $fToC($f('tempinf') ?? $f('indoortempf')),
+            'feels' => $fToC($f('windchillf')),
             'inHum' => $f('humidityin') ?? $f('indoorhumidity'),
             'lDist' => $f('lightning'),
             'lCount' => $f('lightning_num'),
         ];
+        // Luftdruck aus dem Absolutwert der Station und der Standorthöhe berechnen (der Relativwert der Konsole ist oft falsch kalibriert)
+        if ($this->ReadPropertyBoolean('PressFromAbs') && $d['pressAbs'] !== null && $d['pressAbs'] > 500) {
+            $d['press'] = round($this->ReducePressure($d['pressAbs'], $d['temp'] ?? 10.0), 1);
+        }
         // unplausible Werte verwerfen (Schutz vor Fehlmessungen und untergeschobenen Daten)
-        $lim = ['temp' => [-60, 60], 'hum' => [0, 100], 'press' => [850, 1100], 'wind' => [0, 300], 'gust' => [0, 350], 'dir' => [0, 360], 'rainRate' => [0, 500],
+        $lim = ['temp' => [-60, 60], 'hum' => [0, 100], 'press' => [850, 1100], 'pressAbs' => [500, 1100], 'rainWeek' => [0, 3000], 'rainMonth' => [0, 5000], 'rainYear' => [0, 10000], 'lux' => [0, 200000], 'wind' => [0, 300], 'gust' => [0, 350], 'dir' => [0, 360], 'rainRate' => [0, 500],
             'rainDay' => [0, 1000], 'rad' => [0, 2000], 'uv' => [0, 20], 'inTemp' => [-40, 70], 'inHum' => [0, 100], 'lDist' => [0, 100], 'lCount' => [0, 100000]];
         foreach ($lim as $k => [$lo, $hi]) {
             if ($d[$k] !== null && ($d[$k] < $lo || $d[$k] > $hi)) {
@@ -2115,13 +2126,17 @@ class WetterPro extends IPSModule
         $sum = function ($p, $key) use ($s, $rd) {
             return round((($s['periods'][$p]['key'] ?? '') == $key ? $s['periods'][$p]['sum'] : 0) + $rd, 1);
         };
+        // Zähler der Station (Woche/Monat/Jahr) bevorzugen, wenn sie welche sendet
+        $stn = $this->ReadStation();
+        $own = empty($stn['stale']) ? $stn : [];
         $months = [];
         for ($i = 11; $i >= 0; $i--) {
             $k = date('Y-m', strtotime(date('Y-m-01') . ' -' . $i . ' months'));
             $months[$k] = ($s['months'][$k] ?? 0) + ($i == 0 ? $rd : 0);
         }
         return [
-            'rainDay' => $rd, 'rainWeek' => $sum('W', date('o-W')), 'rainMonth' => $sum('M', date('Y-m')), 'rainYear' => $sum('Y', date('Y')),
+            'rainDay' => $rd, 'rainWeek' => $own['rainWeek'] ?? $sum('W', date('o-W')), 'rainMonth' => $own['rainMonth'] ?? $sum('M', date('Y-m')),
+            'rainYear' => (isset($own['rainYear']) && $own['rainYear'] > 0) ? $own['rainYear'] : $sum('Y', date('Y')),
             'min' => $s['min'], 'minT' => $s['minT'], 'max' => $s['max'], 'maxT' => $s['maxT'], 'rec' => $s['rec'], 'months' => $months,
             'hddM' => ($s['hdd']['M']['key'] ?? '') == date('Y-m') ? $s['hdd']['M']['sum'] : 0.0,
             'hddY' => ($s['hdd']['Y']['key'] ?? '') == date('Y') ? $s['hdd']['Y']['sum'] : 0.0,
