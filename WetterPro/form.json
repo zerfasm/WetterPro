@@ -1757,9 +1757,15 @@
               "maximum": 150
             },
             {
-              "type": "ValidationTextBox",
+              "type": "Select",
               "name": "DwdStationFixed",
-              "caption": "Feste Station (DWD-ID, leer = nächste)"
+              "caption": "Feste Station",
+              "options": [
+                {
+                  "caption": "automatisch (die nächsten)",
+                  "value": ""
+                }
+              ]
             },
             {
               "type": "Button",
@@ -1783,8 +1789,23 @@
               "suffix": "km",
               "minimum": 5,
               "maximum": 50
+            },
+            {
+              "type": "Select",
+              "name": "DwdFillStation",
+              "caption": "Nachbarstation",
+              "options": [
+                {
+                  "caption": "automatisch (Entfernung + Höhe)",
+                  "value": ""
+                }
+              ]
             }
           ]
+        },
+        {
+          "type": "Label",
+          "caption": "Automatisch: Rang = Entfernung + Höhenunterschied (100 m zählen wie 10 km); beim Luftdruck zählt nur die Entfernung. Die Auswahllisten füllen sich nach „Stationen im Umkreis anzeigen“ (Formular danach neu öffnen)."
         },
         {
           "type": "RowLayout",

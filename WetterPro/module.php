@@ -243,6 +243,7 @@ class WetterPro extends IPSModule
         $this->RegisterPropertyString('DwdStationFixed', '');
         $this->RegisterPropertyBoolean('DwdFill', true);
         $this->RegisterPropertyInteger('DwdFillKm', 20);
+        $this->RegisterPropertyString('DwdFillStation', '');
         $this->RegisterPropertyString('BioZone', 'auto');
         $this->RegisterPropertyString('UVCity', '');
         $this->RegisterPropertyInteger('SatelliteArea', 2);
@@ -357,8 +358,25 @@ class WetterPro extends IPSModule
 
     public function GetConfigurationForm()
     {
-        $form = file_get_contents(__DIR__ . '/form.json');
-        return str_replace('<InstanzID>', (string) $this->InstanceID, $form);
+        $form = json_decode(str_replace('<InstanzID>', (string) $this->InstanceID, file_get_contents(__DIR__ . '/form.json')), true);
+        $opts = ['DwdStationFixed' => $this->DwdStationOptions('automatisch (die nächsten)'), 'DwdFillStation' => $this->DwdStationOptions('automatisch (Entfernung + Höhe)')];
+        $walk = function (array &$items) use (&$walk, $opts) {
+            foreach ($items as &$it) {
+                if (isset($it['name'], $opts[$it['name']])) {
+                    $o = $opts[$it['name']];
+                    $cur = $this->ReadPropertyString($it['name']);
+                    if ($cur !== '' && !in_array($cur, array_column($o, 'value'), true)) {
+                        $o[] = ['caption' => 'Station ' . $cur, 'value' => $cur];
+                    }
+                    $it['options'] = $o;
+                }
+                if (isset($it['items']) && is_array($it['items'])) {
+                    $walk($it['items']);
+                }
+            }
+        };
+        $walk($form['elements']);
+        return json_encode($form);
     }
 
     public function RequestAction($Ident, $Value)
@@ -4577,6 +4595,88 @@ class WetterPro extends IPSModule
         }
     }
 
+    /**
+     * Fehlende Werte einer DWD-Station aus einer Nachbarstation ergänzen.
+     * Automatisch: Rang = Entfernung + Höhenunterschied (100 m zählen wie 10 km); beim Luftdruck (auf Meereshöhe) zählt nur die Entfernung.
+     * Oder fest gewählte Nachbarstation (DwdFillStation).
+     */
+    private function FillFromNeighbours(array $s, array $all, array $missing, array &$w, callable $get): array
+    {
+        $fillKm = max(5, min(50, $this->ReadPropertyInteger('DwdFillKm')));
+        $fixed = trim($this->ReadPropertyString('DwdFillStation'));
+        $lbl = ['relative_humidity' => 'Feuchte', 'pressure_msl' => 'Druck', 'wind_speed_10' => 'Wind', 'wind_gust_speed_10' => 'Böen', 'precipitation_60' => 'Regen'];
+        $groups = [['pressure_msl'], ['wind_speed_10', 'wind_gust_speed_10'], ['relative_humidity'], ['precipitation_60']];
+        $cand = [];
+        foreach ($all as $c) {
+            if ((string) $c['id'] === (string) $s['id'] || ($c['lat'] ?? null) === null || ($s['lat'] ?? null) === null) {
+                continue;
+            }
+            $d = $this->Distance((float) $s['lat'], (float) $s['lon'], (float) $c['lat'], (float) $c['lon']);
+            $dh = ($s['h'] !== null && $c['h'] !== null) ? abs((float) $c['h'] - (float) $s['h']) : 0;
+            $cand[] = $c + ['nd' => $d, 'dh' => $dh];
+        }
+        $fill = [];
+        $tries = 0;
+        foreach ($groups as $g) {
+            $need = array_values(array_intersect($g, $missing));
+            if (count($need) == 0) {
+                continue;
+            }
+            if ($fixed !== '') {
+                $list = array_values(array_filter($cand, function ($c) use ($fixed) {
+                    return ltrim((string) $c['id'], '0') === ltrim($fixed, '0');
+                }));
+            } else {
+                $press = $g[0] == 'pressure_msl';
+                $list = array_values(array_filter($cand, function ($c) use ($fillKm) {
+                    return $c['nd'] <= $fillKm;
+                }));
+                usort($list, function ($a, $b) use ($press) {
+                    $ra = $a['nd'] + ($press ? 0 : $a['dh'] / 10);
+                    $rb = $b['nd'] + ($press ? 0 : $b['dh'] / 10);
+                    return $ra <=> $rb;
+                });
+            }
+            foreach ($list as $c) {
+                if ($tries >= 10) {
+                    break 2;
+                }
+                $j = $get((string) $c['id']);
+                $tries++;
+                $cw = $j['weather'] ?? [];
+                $got = [];
+                foreach ($need as $k) {
+                    // nur echte Messwerte dieser Station, keine von Bright Sky selbst ergänzten
+                    if (($cw[$k] ?? null) !== null && !isset($cw['fallback_source_ids'][$k])) {
+                        $w[$k] = $cw[$k];
+                        $got[] = $lbl[$k];
+                    }
+                }
+                if (count($got)) {
+                    $name = mb_convert_case(mb_strtolower((string) $c['name']), MB_CASE_TITLE, 'UTF-8');
+                    $key = $name . ' · ' . $this->Fmt($c['nd'], 0) . ' km' . ($c['h'] !== null ? ' · ' . (int) $c['h'] . ' m' : '');
+                    $fill[$key] = array_merge($fill[$key] ?? [], $got);
+                    break;
+                }
+            }
+        }
+        return $fill;
+    }
+
+    /** Auswahl der DWD-Stationen für das Formular (aus der zuletzt gesuchten Liste) */
+    private function DwdStationOptions(string $first): array
+    {
+        $opt = [['caption' => $first, 'value' => '']];
+        $src = json_decode($this->GetBuffer('DwdSources'), true);
+        foreach ($src['list'] ?? [] as $c) {
+            if (!empty($c['fixed']) && ($c['dist'] ?? null) === null) {
+                continue;
+            }
+            $opt[] = ['caption' => $c['name'] . ' · ' . ($c['dist'] !== null ? $this->Fmt($c['dist'], 0) . ' km' : '?') . ($c['h'] !== null ? ' · ' . (int) $c['h'] . ' m' : '') . ' (' . $c['id'] . ')', 'value' => (string) $c['id']];
+        }
+        return $opt;
+    }
+
     /** Hinweis, welche Werte von welcher Nachbarstation stammen */
     private function FillNote(array $fill): string
     {
@@ -4591,13 +4691,14 @@ class WetterPro extends IPSModule
 
     private function DwdStationCfg(): string
     {
-        return $this->ReadPropertyInteger('DwdStationRadius') . '|' . $this->ReadPropertyInteger('DwdStationCount') . '|' . trim($this->ReadPropertyString('DwdStationFixed'));
+        return $this->ReadPropertyInteger('DwdStationRadius') . '|' . $this->ReadPropertyInteger('DwdStationCount') . '|' . trim($this->ReadPropertyString('DwdStationFixed')) . '|' . (int) $this->ReadPropertyBoolean('DwdFill') . '|' . $this->ReadPropertyInteger('DwdFillKm') . '|' . $this->ReadPropertyString('DwdFillStation') . '|v2';
     }
 
     /** Alle aktiven DWD-Stationen im Umkreis, nach Entfernung: Bright Sky /sources plus Stationsliste des DWD (Open Data) */
     private function DwdCandidates(float $lat, float $lon): array
     {
-        $km = max(5, min(150, $this->ReadPropertyInteger('DwdStationRadius')));
+        $show = max(5, min(150, $this->ReadPropertyInteger('DwdStationRadius')));
+        $km = $show + 50; // weiter suchen, damit es Nachbarstationen zum Ergänzen gibt
         $fixed = trim($this->ReadPropertyString('DwdStationFixed'));
         if ($fixed !== '' && ctype_digit($fixed)) {
             $fixed = str_pad($fixed, 5, '0', STR_PAD_LEFT);
@@ -4655,7 +4756,11 @@ class WetterPro extends IPSModule
             }));
             array_unshift($list, ($f[0] ?? ['id' => $fixed, 'name' => 'Station ' . $fixed, 'dist' => null, 'h' => null]) + ['fixed' => true]);
         }
-        return array_slice($list, 0, 25);
+        foreach ($list as &$x) {
+            $x['near'] = !empty($x['fixed']) || ($x['dist'] !== null && $x['dist'] <= $show);
+        }
+        unset($x);
+        return array_slice($list, 0, 150);
     }
 
     private function Distance(float $la1, float $lo1, float $la2, float $lo2): float
@@ -4695,6 +4800,9 @@ class WetterPro extends IPSModule
         }
         $out = ['DWD-Stationen im Umkreis von ' . $this->ReadPropertyInteger('DwdStationRadius') . ' km (angezeigt werden die ersten ' . $this->ReadPropertyInteger('DwdStationCount') . ' mit aktuellen Messwerten):', ''];
         foreach ($list as $s) {
+            if (empty($s['near'])) {
+                continue;
+            }
             $out[] = str_pad($s['id'], 7) . str_pad(mb_strimwidth($s['name'], 0, 32, '…'), 34 + strlen($s['name']) - mb_strlen($s['name']))
                 . ($s['dist'] !== null ? str_pad($this->Fmt($s['dist'], 1) . ' km', 10, ' ', STR_PAD_LEFT) : '          ') . ($s['h'] !== null ? '   ' . $s['h'] . ' m' : '') . (!empty($s['fixed']) ? '   (feste Station)' : '');
         }
@@ -4717,11 +4825,21 @@ class WetterPro extends IPSModule
         $want = max(1, min(5, $this->ReadPropertyInteger('DwdStationCount')));
         $out = ['_ts' => time(), 'list' => []];
         $tries = 0;
+        $cw = [];
+        $get = function (string $id) use (&$cw) {
+            if (!array_key_exists($id, $cw)) {
+                $cw[$id] = $this->HttpGetJson('https://api.brightsky.dev/current_weather?dwd_station_id=' . urlencode($id) . '&tz=' . urlencode(date_default_timezone_get()));
+            }
+            return $cw[$id];
+        };
         foreach ($src['list'] as $s) {
+            if (isset($s['near']) && !$s['near']) {
+                continue;
+            }
             if (count($out['list']) >= $want || $tries++ >= $want + 8) {
                 break;
             }
-            $j = $this->HttpGetJson('https://api.brightsky.dev/current_weather?dwd_station_id=' . urlencode((string) $s['id']) . '&tz=' . urlencode(date_default_timezone_get()));
+            $j = $get((string) $s['id']);
             if (!isset($j['weather']) || ($j['weather']['temperature'] ?? null) === null) {
                 $this->SendDebug('DWD-Station', 'keine aktuellen Werte: ' . $s['id'] . ' ' . $s['name'], 0);
                 continue;
@@ -4733,29 +4851,8 @@ class WetterPro extends IPSModule
             $missing = array_filter($keys, function ($k) use ($w) {
                 return ($w[$k] ?? null) === null;
             });
-            $fillKm = max(5, min(50, $this->ReadPropertyInteger('DwdFillKm')));
-            if ($this->ReadPropertyBoolean('DwdFill') && count($missing) && ($s['lat'] ?? null) !== null) {
-                $f = $this->HttpGetJson('https://api.brightsky.dev/current_weather?lat=' . $s['lat'] . '&lon=' . $s['lon'] . '&max_dist=' . ($fillKm * 1000) . '&tz=' . urlencode(date_default_timezone_get()));
-                // Herkunft je Wert: fallback_source_ids nennt die Quelle, sonst die Hauptquelle der Antwort
-                $srcs = [];
-                foreach ($f['sources'] ?? [] as $q) {
-                    $srcs[$q['id'] ?? ''] = $q;
-                }
-                $lbl = ['relative_humidity' => 'Feuchte', 'pressure_msl' => 'Druck', 'wind_speed_10' => 'Wind', 'wind_gust_speed_10' => 'Böen', 'precipitation_60' => 'Regen'];
-                foreach ($missing as $k) {
-                    if (($f['weather'][$k] ?? null) !== null) {
-                        $sid = $f['weather']['fallback_source_ids'][$k] ?? ($f['weather']['source_id'] ?? null);
-                        $q = $srcs[$sid] ?? (count($srcs) ? reset($srcs) : []);
-                        if (isset($q['distance']) && $q['distance'] > $fillKm * 1000) {
-                            continue;
-                        }
-                        $name = (string) ($q['station_name'] ?? 'Nachbarstation');
-                        $name = mb_convert_case(mb_strtolower($name), MB_CASE_TITLE, 'UTF-8');
-                        $key = $name . (isset($q['distance']) ? ' · ' . $this->Fmt($q['distance'] / 1000, 0) . ' km' : '');
-                        $w[$k] = $f['weather'][$k];
-                        $fill[$key][] = $lbl[$k];
-                    }
-                }
+            if ($this->ReadPropertyBoolean('DwdFill') && count($missing)) {
+                $fill = $this->FillFromNeighbours($s, $src['list'], $missing, $w, $get);
             }
             $out['list'][] = $s + ['fill' => $fill, 'ts' => strtotime($w['timestamp'] ?? 'now'), 'temp' => $w['temperature'] ?? null, 'hum' => $w['relative_humidity'] ?? null,
                 'press' => $w['pressure_msl'] ?? null, 'wind' => $w['wind_speed_10'] ?? null, 'gust' => $w['wind_gust_speed_10'] ?? null,
