@@ -42,7 +42,7 @@ Wetter Pro führt die Daten deiner eigenen Wetterstation mit Profi-Wetterdaten f
   * Vorhersagegüte: Jeden Tag wird die Prognose vom Vortag (Höchst-, Tiefstwert, Regen ja/nein) mit deiner Station verglichen. Angezeigt werden der mittlere Fehler, die Regen-Trefferquote, eine Tendenz (zu warm oder zu kalt) und die Abweichung Station gegen Modell im Moment. Die Auswertung beginnt am Tag nach der Installation.
   * Ausfallwarnung: Sendet die Station länger als „Daten veraltet nach“ nichts, erscheint ein roter Hinweis in der Kachel, die Variable „Wetterstation erreichbar“ wird false und das Ereignis-Skript bekommt `STATION_OFFLINE`.
 * **DWD-Daten (ab v2.0)**, jede einzeln schaltbar:
-  * DWD-Radarkarte: echte Radarbilder des DWD (Ebene Niederschlagsradar) über einer Straßenkarte (OpenStreetMap oder eigener Kachelserver), Schleife der letzten 2 Stunden, Ausschnitt Nah / Region / Deutschland per Knopf. Das bisherige kompakte Radar bleibt wählbar. Die Bilder lädt der Browser direkt vom DWD.
+  * DWD-Radarkarte: echte Radarbilder des DWD (Ebene Niederschlagsradar) über einer Karte (Standard basemap.de grau vom BKG, wahlweise farbig, CARTO, OpenStreetMap oder eigener Kachelserver). Radar-Darstellung wählbar: kompakt, Karte oder beide, Schleife der letzten 2 Stunden, Ausschnitt Nah / Region / Deutschland per Knopf. Das bisherige kompakte Radar bleibt wählbar. Die Bilder lädt der Browser direkt vom DWD.
   * DWD-Stationen in der Nähe mit Abgleich zur eigenen Station
   * Biowetter vom DWD (Regionen A–K, automatisch aus der Pollenregion)
   * UV-Index-Vorhersage vom DWD für 3 Tage (nächster Messort)

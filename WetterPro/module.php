@@ -136,6 +136,7 @@ class WetterPro extends IPSModule
         $this->RegisterPropertyString('RadarStyle', 'dwdmap');
         $this->RegisterPropertyInteger('RadarZoomDefault', 1);
         $this->RegisterPropertyString('MapTileURL', '');
+        $this->RegisterPropertyString('MapSource', 'basemapde_grau');
         $this->RegisterPropertyInteger('DwdStationCount', 3);
         $this->RegisterPropertyInteger('DwdStationRadius', 30);
         $this->RegisterPropertyString('BioZone', 'auto');
@@ -3346,7 +3347,7 @@ class WetterPro extends IPSModule
             $html .= $this->HourlyChart($v['chart']);
         }
         // DWD-Radarkarte über die volle Breite
-        if ($this->Feat('F_Radar') && $this->ReadPropertyString('RadarStyle') == 'dwdmap') {
+        if ($this->Feat('F_Radar') && in_array($this->ReadPropertyString('RadarStyle'), ['dwdmap', 'both'])) {
             $html .= $this->RadarDwdCard($v);
         }
         $html .= '<div class="grid">';
@@ -3851,16 +3852,42 @@ class WetterPro extends IPSModule
         };
         [$hx, $hy] = $px($mx($lon), $my($lat));
 
-        // Grundkarte aus Kacheln
+        // Grundkarte: basemap.de (BKG, als ein Bild per WMS), CARTO, OpenStreetMap oder eigener Kachelserver
+        $dark = !$this->lightTheme;
+        $src = $this->ReadPropertyString('MapSource');
+        $bb = implode(',', array_map(function ($b) {
+            return round($b);
+        }, $bbox));
+        $baseFilter = $dark;
+        $attrib = '© GeoBasis-DE / BKG (basemap.de)';
+        $tpl = '';
+        if ($src == 'carto') {
+            $tpl = 'https://{s}.basemaps.cartocdn.com/' . ($dark ? 'dark_all' : 'light_all') . '/{z}/{x}/{y}.png';
+            $baseFilter = false;
+            $attrib = '© OpenStreetMap-Mitwirkende, © CARTO';
+        } elseif ($src == 'osm') {
+            $tpl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+            $attrib = '© OpenStreetMap-Mitwirkende';
+        } elseif ($src == 'custom') {
+            $tpl = trim($this->ReadPropertyString('MapTileURL'));
+            $attrib = 'eigene Karte';
+        }
         $z = (int) max(3, min(16, round(log(2 * M_PI * $R / 256 / $res, 2))));
         $tres = 2 * M_PI * $R / 256 / (2 ** $z);
         $tsz = round(256 * $tres / $res, 2);
-        $tpl = trim($this->ReadPropertyString('MapTileURL')) ?: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
         $tx0 = (int) floor(($bbox[0] + M_PI * $R) / (2 * M_PI * $R) * 2 ** $z);
         $tx1 = (int) floor(($bbox[2] + M_PI * $R) / (2 * M_PI * $R) * 2 ** $z);
         $ty0 = (int) floor((M_PI * $R - $bbox[3]) / (2 * M_PI * $R) * 2 ** $z);
         $ty1 = (int) floor((M_PI * $R - $bbox[1]) / (2 * M_PI * $R) * 2 ** $z);
         $tiles = '';
+        if ($tpl === '') {
+            // basemap.de als WMS-Bild; fällt die graue Ebene aus, wird die farbige genommen
+            $layer = $src == 'basemapde_farbe' ? 'de_basemapde_web_raster_farbe' : 'de_basemapde_web_raster_grau';
+            $wmsBase = 'https://sgx.geodatenzentrum.de/wms_basemapde?SERVICE=WMS&amp;VERSION=1.3.0&amp;REQUEST=GetMap&amp;STYLES=&amp;FORMAT=image/png&amp;CRS=EPSG:3857&amp;BBOX=' . $bb
+                . '&amp;WIDTH=' . $VW . '&amp;HEIGHT=' . $VH . '&amp;LAYERS=';
+            $tiles = '<image href="' . $wmsBase . $layer . '" data-alt="' . $wmsBase . 'de_basemapde_web_raster_farbe" onerror="if(!this.dataset.r){this.dataset.r=1;this.setAttribute(\'href\',this.dataset.alt);}" x="0" y="0" width="' . $VW . '" height="' . $VH . '" preserveAspectRatio="none"/>';
+            $tx1 = $tx0 - 1; // keine Kacheln
+        }
         for ($tx = $tx0; $tx <= $tx1; $tx++) {
             for ($ty = $ty0; $ty <= $ty1; $ty++) {
                 $x = ($tx * $tres * 256 - M_PI * $R - $bbox[0]) / $res;
@@ -3912,9 +3939,8 @@ class WetterPro extends IPSModule
             $rings .= '<circle cx="' . $hx . '" cy="' . $hy . '" r="' . $r . '" fill="none" stroke="' . $rc[0] . '" stroke-opacity=".6" stroke-width="2" stroke-dasharray="8 6" vector-effect="non-scaling-stroke"/>';
             $labels .= '<span class="rrl" style="left:' . round(($hx + $r * .71) / $VW * 100, 2) . '%;top:' . round(($hy - $r * .71) / $VH * 100, 2) . '%;color:' . $rc[0] . ';text-shadow:0 0 3px ' . $rc[1] . ',0 0 3px ' . $rc[1] . '">' . $rk . ' km</span>';
         }
-        $dark = !$this->lightTheme;
         $svg = '<svg viewBox="0 0 ' . $VW . ' ' . $VH . '" style="width:100%;height:100%;display:block" role="img" aria-label="Regenradar des DWD">'
-            . '<rect width="' . $VW . '" height="' . $VH . '" fill="#e8e4dc"/><g' . ($dark ? ' style="filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)"' : '') . '>' . $tiles . '</g>'
+            . '<rect width="' . $VW . '" height="' . $VH . '" fill="' . ($dark && !$baseFilter ? '#262626' : '#e8e4dc') . '"/><g' . ($baseFilter ? ' style="filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)"' : '') . '>' . $tiles . '</g>'
             . $frames . $rings
             . '<circle cx="' . $hx . '" cy="' . $hy . '" r="22" fill="none" stroke="#e53935" stroke-width="2" opacity=".55"/><circle cx="' . $hx . '" cy="' . $hy . '" r="11" fill="#e53935" stroke="#fff" stroke-width="4"/></svg>';
 
@@ -3938,12 +3964,19 @@ class WetterPro extends IPSModule
         foreach ([0 => 'Nah', 1 => 'Region', 2 => 'Deutschland'] as $zi => $zl) {
             $zb .= '<button class="' . ($zi == $zoomSel ? 'on' : '') . '" onclick="' . $this->ClickJs('RadarZoom', $zi) . '">' . $zl . '</button>';
         }
-        $legend = 'https://maps.dwd.de/geoserver/dwd/wms?service=WMS&amp;version=1.3.0&amp;request=GetLegendGraphic&amp;format=image/png&amp;layer=dwd:Niederschlagsradar';
+        // Legende der DWD-Ebene Niederschlagsradar als HTML (mm/h)
+        $lgc = ['#00ffff', '#00cc99', '#009933', '#4db300', '#99cc00', '#cce600', '#ffff00', '#ffc400', '#ff8900', '#ff4500', '#fe0000', '#e5004c', '#cc0098', '#6600cb', '#0000fe'];
+        $lgl = ['0,1', '0,2', '0,4', '1', '2', '3', '5', '7,5', '10', '15', '30', '45', '75', '100', '150'];
+        $legend = '<div class="rlg">';
+        foreach ($lgc as $i => $col) {
+            $legend .= '<div><i style="background:' . $col . '"></i><span>' . $lgl[$i] . '</span></div>';
+        }
+        $legend .= '</div><div class="mut" style="font-size:11px;margin-top:2px">Niederschlag in mm/h (ab Wert)</div>';
         $side = '<div class="rside"><div><span class="lbl">Bei dir</span><div style="font-size:21px;font-weight:700;margin-top:4px;line-height:1.25">' . htmlspecialchars($nc['text']) . '</div></div>'
             . ($spark !== '' ? '<div><div class="row mut" style="font-size:11px"><span>Regen am Standort</span><span>mm/h</span></div><div class="rsp">' . $spark . '</div>'
                 . '<div class="row mut" style="font-size:11px"><span>jetzt</span><span>+1 h</span><span>+2 h</span></div></div>' : '')
             . '<div><span class="lbl">Ausschnitt</span><div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">' . $zb . '</div></div>'
-            . '<div><span class="lbl">Legende</span><div class="rlg"><img src="' . $legend . '" alt="Legende Niederschlagsradar" loading="lazy"></div></div></div>';
+            . '<div><span class="lbl">Legende</span>' . $legend . '</div></div>';
 
         $css = '<style>' . $kf . '.wp .rgrid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(240px,1fr);gap:18px}'
             . '.wp .rmap{position:relative;border-radius:12px;overflow:hidden;aspect-ratio:16/10;background:#e8e4dc}'
@@ -3951,12 +3984,14 @@ class WetterPro extends IPSModule
             . '.wp .rrl{position:absolute;transform:translate(4px,-50%);font-size:13px;font-weight:700;white-space:nowrap}'
             . '.wp .rside{display:flex;flex-direction:column;gap:16px}.wp .rsp{display:flex;gap:2px;align-items:flex-end;height:56px;margin:4px 0 2px}.wp .rsp i{flex:1;border-radius:2px 2px 0 0}'
             . '.wp .rtk{display:flex;gap:3px}.wp .rtk i{flex:1;height:8px;border-radius:3px;background:#2f4a66}'
-            . '.wp .rlg{margin-top:6px;background:#fff;border-radius:8px;padding:6px;width:fit-content;max-width:100%}.wp .rlg img{display:block;max-width:100%;max-height:150px}'
+            . '.wp .rlg{margin-top:8px;display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:2px}.wp .rlg div{display:flex;flex-direction:column;gap:4px;align-items:center}'
+            . '.wp .rlg i{display:block;width:100%;height:18px;border-radius:3px}.wp .rlg span{font-size:12px;font-weight:600;white-space:nowrap}'
+            . '@media (max-width:480px){.wp .rlg span{font-size:10px}.wp .rlg div:nth-child(even) span{visibility:hidden}}'
             . '@media (max-width:900px){.wp .rgrid{grid-template-columns:minmax(0,1fr)}}</style>';
         return $css . '<div class="card"><div class="hd"><span class="lbl">Regenradar · DWD</span><span class="src">Niederschlagsradar · Schleife 2 h</span></div>'
             . '<div class="rgrid"><div style="display:flex;flex-direction:column;gap:8px;min-width:0"><div class="rmap">' . $svg . $labels . '</div>'
             . '<div class="rtk">' . $ticks . '</div><div class="row mut" style="font-size:11px"><span>' . date('H:i', $last - 7200) . '</span><span>letzte 2 Stunden, alle 10 min</span><span>' . date('H:i', $last) . '</span></div></div>'
-            . $side . '</div><div class="mut" style="font-size:10px">Radar © Deutscher Wetterdienst (GeoNutzV) · Karte © OpenStreetMap-Mitwirkende</div></div>';
+            . $side . '</div><div class="mut" style="font-size:10px">Radar © Deutscher Wetterdienst (GeoNutzV) · Karte ' . $attrib . '</div></div>';
     }
 
     // ------------------------------------------------------------------ v2.0: weitere DWD-Daten

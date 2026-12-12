@@ -1403,6 +1403,93 @@
       "expanded": false,
       "items": [
         {
+          "type": "Label",
+          "caption": "Regenradar – welche Darstellung soll die Kachel zeigen?"
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Select",
+              "name": "RadarStyle",
+              "caption": "Radar-Darstellung",
+              "options": [
+                {
+                  "caption": "Kompaktes Radar (bisherige Darstellung)",
+                  "value": "classic"
+                },
+                {
+                  "caption": "DWD-Radarkarte mit Karte",
+                  "value": "dwdmap"
+                },
+                {
+                  "caption": "Beide",
+                  "value": "both"
+                }
+              ],
+              "width": "420px"
+            },
+            {
+              "type": "Select",
+              "name": "RadarZoomDefault",
+              "caption": "Ausschnitt der Radarkarte",
+              "options": [
+                {
+                  "caption": "Nah (ca. 60 km)",
+                  "value": 0
+                },
+                {
+                  "caption": "Region (ca. 220 km)",
+                  "value": 1
+                },
+                {
+                  "caption": "Deutschland",
+                  "value": 2
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Select",
+              "name": "MapSource",
+              "caption": "Kartenhintergrund",
+              "options": [
+                {
+                  "caption": "basemap.de grau (BKG, nur Deutschland)",
+                  "value": "basemapde_grau"
+                },
+                {
+                  "caption": "basemap.de farbig (BKG, nur Deutschland)",
+                  "value": "basemapde_farbe"
+                },
+                {
+                  "caption": "CARTO hell/dunkel (Europa)",
+                  "value": "carto"
+                },
+                {
+                  "caption": "OpenStreetMap (kann gesperrt sein)",
+                  "value": "osm"
+                },
+                {
+                  "caption": "Eigener Kachelserver",
+                  "value": "custom"
+                }
+              ],
+              "width": "420px"
+            },
+            {
+              "type": "ValidationTextBox",
+              "name": "MapTileURL",
+              "caption": "Eigener Kachelserver ({z} {x} {y})",
+              "width": "420px"
+            }
+          ]
+        },
+        {
           "type": "RowLayout",
           "items": [
             {
@@ -1486,51 +1573,6 @@
               ]
             }
           ]
-        },
-        {
-          "type": "RowLayout",
-          "items": [
-            {
-              "type": "Select",
-              "name": "RadarStyle",
-              "caption": "Radar-Darstellung",
-              "options": [
-                {
-                  "caption": "DWD-Radarkarte mit Straßenkarte (Bilder vom DWD)",
-                  "value": "dwdmap"
-                },
-                {
-                  "caption": "Kompaktes Radar (bisherige Darstellung)",
-                  "value": "classic"
-                }
-              ]
-            },
-            {
-              "type": "Select",
-              "name": "RadarZoomDefault",
-              "caption": "Ausschnitt (Voreinstellung)",
-              "options": [
-                {
-                  "caption": "Nah (ca. 60 km)",
-                  "value": 0
-                },
-                {
-                  "caption": "Region (ca. 220 km)",
-                  "value": 1
-                },
-                {
-                  "caption": "Deutschland",
-                  "value": 2
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "type": "ValidationTextBox",
-          "name": "MapTileURL",
-          "caption": "Kartenkacheln (leer = OpenStreetMap, Platzhalter {z} {x} {y})",
-          "width": "620px"
         },
         {
           "type": "CheckBox",
