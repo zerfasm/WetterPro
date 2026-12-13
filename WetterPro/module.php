@@ -427,7 +427,10 @@ class WetterPro extends IPSModule
 
     public function GetVisualizationTile()
     {
-        $html = $this->GetBuffer($this->ReadPropertyString('TileLayout') == 'mini' && $this->Feat('F_MiniTile') ? 'HTMLMini' : 'HTML');
+        // die Kachel liegt in den Variablen „Wetter (HTML)“ / „Wetter kompakt“ – nicht im Puffer (Puffer sind auf 256 kB begrenzt)
+        $ident = $this->ReadPropertyString('TileLayout') == 'mini' && $this->Feat('F_MiniTile') ? 'TileMini' : 'Tile';
+        $id = @$this->GetIDForIdent($ident);
+        $html = $id ? (string) GetValue($id) : '';
         if ($html === '') {
             $html = '<div style="padding:20px;font-family:sans-serif">Wetterdaten werden geladen …</div>';
         }
@@ -3376,12 +3379,12 @@ class WetterPro extends IPSModule
             $key = 'fluent3d/' . $n;
             if (!isset($this->iconCache[$key])) {
                 $file = __DIR__ . '/icons/' . $key . '.png';
-                $this->iconCache[$key] = file_exists($file) ? base64_encode(file_get_contents($file)) : '';
+                $this->iconCache[$key] = file_exists($file) ? $this->CompactImage(file_get_contents($file), 'png', 128) : '';
             }
             if ($this->iconCache[$key] === '') {
                 return '';
             }
-            return '<img class="wp3d" src="data:image/png;base64,' . $this->iconCache[$key] . '" width="' . $size . '" height="' . $size . '" alt="' . htmlspecialchars($this->CodeText($code)) . '" style="filter:drop-shadow(0 4px 6px rgba(0,0,0,.25))">';
+            return '<img class="wp3d" src="' . $this->iconCache[$key] . '" width="' . $size . '" height="' . $size . '" alt="' . htmlspecialchars($this->CodeText($code)) . '" style="filter:drop-shadow(0 4px 6px rgba(0,0,0,.25))">';
         }
         if ($style == 'weathericons') {
             if ($code == 0) {
@@ -3513,7 +3516,7 @@ class WetterPro extends IPSModule
                 if (is_file($f)) {
                     $key = 'own:' . $f . filemtime($f);
                     if (!isset($this->iconCache[$key])) {
-                        $this->iconCache[$key] = 'data:image/' . $mime . ';base64,' . base64_encode(file_get_contents($f));
+                        $this->iconCache[$key] = $this->CompactImage(file_get_contents($f), $mime, 160);
                     }
                     $big = (int) round($size * 1.3);
                     $m = (int) round(($big - $size) / 2);
@@ -3559,7 +3562,7 @@ class WetterPro extends IPSModule
                 if (is_file($f)) {
                     $key = 'photo:' . $f . filemtime($f);
                     if (!isset($this->iconCache[$key])) {
-                        $this->iconCache[$key] = 'data:image/' . $mime . ';base64,' . base64_encode(file_get_contents($f));
+                        $this->iconCache[$key] = $this->CompactImage(file_get_contents($f), $mime, 1280, 70);
                     }
                     return $this->iconCache[$key];
                 }
@@ -3987,20 +3990,89 @@ class WetterPro extends IPSModule
         }
         $html .= '</div>';
 
-        $html = $this->Contrast($html, $dark);
-        $this->SetBuffer('HTML', $html);
+        $html = $this->DedupeImages($this->Contrast($html, $dark));
+        $this->SetBuffer('HTML', '');
+        $this->SetBuffer('HTMLSize', (string) strlen($html));
         $this->SetIf('Tile', $html);
 
         $mini = '';
         if ($this->Feat('F_MiniTile')) {
-            $mini = $this->Contrast($this->RenderMini($v, $css, $mode), $dark);
-            $this->SetBuffer('HTMLMini', $mini);
+            $mini = $this->DedupeImages($this->Contrast($this->RenderMini($v, $css, $mode), $dark));
             $this->SetIf('TileMini', $mini);
         }
         if (method_exists($this, 'UpdateVisualizationValue')) {
             $useMini = $this->ReadPropertyString('TileLayout') == 'mini' && $mini !== '';
             @$this->UpdateVisualizationValue(json_encode(['html' => $useMini ? $mini : $html]));
         }
+    }
+
+    /** Bild verkleinern und als WebP einbetten (spart Platz in der Kachel); Ergebnis wird im Temp-Ordner zwischengespeichert */
+    private function CompactImage(string $bytes, string $mime, int $maxPx, int $quality = 82): string
+    {
+        $plain = 'data:image/' . $mime . ';base64,' . base64_encode($bytes);
+        if ($mime == 'svg+xml' || $mime == 'gif' || !function_exists('imagecreatefromstring') || !function_exists('imagewebp')) {
+            return $plain;
+        }
+        $cf = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'wpro_' . md5($bytes . '|' . $maxPx . '|' . $quality) . '.txt';
+        if (is_file($cf)) {
+            return (string) file_get_contents($cf);
+        }
+        $im = @imagecreatefromstring($bytes);
+        if (!$im) {
+            return $plain;
+        }
+        $w = imagesx($im);
+        $h = imagesy($im);
+        $f = min(1, $maxPx / max($w, $h));
+        $nw = max(1, (int) round($w * $f));
+        $nh = max(1, (int) round($h * $f));
+        $dst = imagecreatetruecolor($nw, $nh);
+        imagealphablending($dst, false);
+        imagesavealpha($dst, true);
+        imagefill($dst, 0, 0, imagecolorallocatealpha($dst, 0, 0, 0, 127));
+        imagecopyresampled($dst, $im, 0, 0, 0, 0, $nw, $nh, $w, $h);
+        ob_start();
+        imagewebp($dst, null, $quality);
+        $webp = (string) ob_get_clean();
+        imagedestroy($im);
+        imagedestroy($dst);
+        $out = ($webp !== '' && strlen($webp) < strlen($bytes)) ? 'data:image/webp;base64,' . base64_encode($webp) : $plain;
+        @file_put_contents($cf, $out);
+        return $out;
+    }
+
+    /** Gleiche eingebettete Bilder nur einmal übertragen: jedes Bild einmal als CSS-Variable, <img src="data:…"> wird zu <i> mit Hintergrund */
+    private function DedupeImages(string $html): string
+    {
+        if (!preg_match_all('/data:image\/[a-z+]+;base64,[A-Za-z0-9+\/=]+/', $html, $m)) {
+            return $html;
+        }
+        $ids = [];
+        $vars = '';
+        foreach (array_unique($m[0]) as $uri) {
+            $n = '--wq' . count($ids);
+            $ids[$uri] = $n;
+            $vars .= $n . ':url(' . $uri . ');';
+        }
+        $html = preg_replace_callback('/<img\b([^>]*)>/', function ($t) use ($ids) {
+            $a = $t[1];
+            if (!preg_match('/\bsrc="(data:image\/[^"]+)"/', $a, $src) || !isset($ids[$src[1]])) {
+                return $t[0];
+            }
+            $get = function ($name) use ($a) {
+                return preg_match('/\b' . $name . '="([^"]*)"/', $a, $x) ? $x[1] : '';
+            };
+            $w = $get('width');
+            $h = $get('height');
+            $size = ($w !== '' ? 'width:' . $w . (is_numeric($w) ? 'px' : '') . ';' : '') . ($h !== '' ? 'height:' . $h . (is_numeric($h) ? 'px' : '') . ';' : '');
+            return '<i class="' . $get('class') . '" role="img" aria-label="' . $get('alt') . '" style="display:inline-block;flex:none;background-image:var(' . $ids[$src[1]] . ');background-position:center;background-size:contain;background-repeat:no-repeat;'
+                . $size . $get('style') . '"></i>';
+        }, $html);
+        // übrige Vorkommen (CSS-Hintergründe) auf die Variable umstellen
+        $html = preg_replace_callback('/url\(\s*["\']?(data:image\/[a-z+]+;base64,[A-Za-z0-9+\/=]+)["\']?\s*\)/', function ($t) use ($ids) {
+            return isset($ids[$t[1]]) ? 'var(' . $ids[$t[1]] . ')' : $t[0];
+        }, $html);
+        return '<style>#wpro,.wp{' . $vars . '}</style>' . $html;
     }
 
     private function Contrast(string $html, bool $dark): string
