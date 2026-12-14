@@ -297,6 +297,7 @@ class WetterPro extends IPSModule
         $this->RegisterTimer('StationTimer', 0, 'WPRO_UpdateStation($_IPS[\'TARGET\']);');
         $this->RegisterTimer('ForecastTimer', 0, 'WPRO_UpdateForecast($_IPS[\'TARGET\']);');
         $this->RegisterTimer('WarnTimer', 0, 'WPRO_UpdateWarnings($_IPS[\'TARGET\']);');
+        $this->RegisterTimer('KickTimer', 0, 'WPRO_DelayedUpdate($_IPS[\'TARGET\']);');
 
         if (method_exists($this, 'SetVisualizationType')) {
             $this->SetVisualizationType(1);
@@ -345,14 +346,15 @@ class WetterPro extends IPSModule
             if ($this->GetBuffer('OM') !== '') {
                 $this->Refresh(false);
             }
-            $this->Update();
+            // Abruf gleich danach im Hintergrund, damit „Änderungen übernehmen“ nicht auf alle Dienste wartet
+            $this->SetTimerInterval('KickTimer', 2000);
         }
     }
 
     public function MessageSink($TimeStamp, $SenderID, $Message, $Data)
     {
         if ($Message == IPS_KERNELMESSAGE && $Data[0] == KR_READY && $this->GetLatLon() !== null) {
-            $this->Update();
+            $this->SetTimerInterval('KickTimer', 5000);
         }
     }
 
@@ -441,6 +443,13 @@ class WetterPro extends IPSModule
     }
 
     // ------------------------------------------------------------------ Öffentliche Funktionen
+
+    /** Einmaliger Abruf kurz nach dem Übernehmen der Einstellungen bzw. dem Start von Symcon */
+    public function DelayedUpdate()
+    {
+        $this->SetTimerInterval('KickTimer', 0);
+        $this->Update();
+    }
 
     public function Update()
     {
@@ -596,7 +605,12 @@ class WetterPro extends IPSModule
     private function HookLog(string $ip, string $text)
     {
         $log = json_decode($this->ReadAttributeString('HookLog'), true) ?: [];
-        array_unshift($log, [time(), $ip, $text]);
+        // laufende Meldungen „OK“ derselben Station zusammenfassen, damit Fehler im Log nicht verdrängt werden
+        if (isset($log[0]) && strpos($text, 'OK:') === 0 && strpos((string) $log[0][2], 'OK:') === 0 && $log[0][1] === $ip && time() - (int) ($log[0][3] ?? $log[0][0]) < 3600) {
+            $log[0] = [time(), $ip, $text, (int) ($log[0][3] ?? $log[0][0]), (int) ($log[0][4] ?? 1) + 1];
+        } else {
+            array_unshift($log, [time(), $ip, $text]);
+        }
         $this->WriteAttributeString('HookLog', json_encode(array_slice($log, 0, 15)));
     }
 
@@ -652,8 +666,9 @@ class WetterPro extends IPSModule
         if (count($log) == 0) {
             $out[] = 'Noch keine Anfrage angekommen. Die Station erreicht den Symcon-Server nicht: IP, Port 3777, Pfad und „HTTP“ (nicht HTTPS) in der App prüfen.';
         }
-        foreach ($log as [$t, $ip, $txt]) {
-            $out[] = date('d.m. H:i:s', (int) $t) . '  ' . ($ip !== '' ? $ip . '  ' : '') . $txt;
+        foreach ($log as $e) {
+            [$t, $ip, $txt] = $e;
+            $out[] = date('d.m. H:i:s', (int) $t) . '  ' . ($ip !== '' ? $ip . '  ' : '') . $txt . (isset($e[4]) ? '  (' . $e[4] . ' Sendungen seit ' . date('H:i', (int) $e[3]) . ')' : '');
         }
         return implode("\n", $out);
     }
@@ -661,6 +676,10 @@ class WetterPro extends IPSModule
     /** Private Adressbereiche (Heimnetz) */
     private function IsLocalIp(string $ip): bool
     {
+        // IPv4 in IPv6-Schreibweise (::ffff:203.0.113.5) wie IPv4 prüfen, sonst gälte sie als „reserviert“ und damit lokal
+        if (stripos($ip, '::ffff:') === 0 && filter_var(substr($ip, 7), FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+            $ip = substr($ip, 7);
+        }
         if ($ip === '127.0.0.1' || $ip === '::1') {
             return true;
         }
@@ -694,7 +713,7 @@ class WetterPro extends IPSModule
         }
         $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
         $seen = (string) ($p['PASSKEY'] ?? ($p['PASSWORD'] ?? ($p['ID'] ?? '')));
-        if ($seen !== '' && strlen($seen) <= 64) {
+        if ($seen !== '' && strlen($seen) <= 64 && $this->ReadAttributeString('HookSeenKey') !== $seen) {
             $this->WriteAttributeString('HookSeenKey', $seen);
         }
         if (count($p) == 0) {
@@ -783,6 +802,14 @@ class WetterPro extends IPSModule
                 $d[$k] = null;
             }
         }
+        // ohne einen einzigen erkannten Messwert nichts überschreiben (Fehlaufruf, fremdes Gerät)
+        if (count(array_filter($d, function ($x, $k) {
+            return $k !== 'ts' && $x !== null;
+        }, ARRAY_FILTER_USE_BOTH)) == 0) {
+            $this->HookLog($ip, 'empfangen, aber keine Messwerte erkannt – nichts übernommen (Felder: ' . substr(implode(', ', array_keys($p)), 0, 160) . ')');
+            echo 'no data';
+            return;
+        }
         // Rohfelder der Anfrage für die Kachel „Alle Stationswerte“ merken (ohne Zugangsdaten, begrenzt)
         $rawf = [];
         foreach ($p as $rk => $rv) {
@@ -824,8 +851,32 @@ class WetterPro extends IPSModule
 
     // ------------------------------------------------------------------ Datenabruf
 
+    /** Dienst nach Verbindungsfehler 10 Minuten nicht erneut anfragen (verhindert lange Wartezeiten bei Ausfall) */
+    private function HostDown(string $url, ?bool $set = null): bool
+    {
+        $host = (string) parse_url($url, PHP_URL_HOST);
+        $map = json_decode($this->GetBuffer('HostDown'), true) ?: [];
+        if ($set === true) {
+            $map[$host] = time();
+            $this->SetBuffer('HostDown', json_encode($map));
+            $this->SendDebug('HTTP', $host . ' nicht erreichbar – 10 Minuten Pause', 0);
+            return true;
+        }
+        if ($set === false) {
+            if (isset($map[$host])) {
+                unset($map[$host]);
+                $this->SetBuffer('HostDown', json_encode($map));
+            }
+            return false;
+        }
+        return isset($map[$host]) && time() - $map[$host] < 600;
+    }
+
     protected function HttpGetJson(string $url, int $timeout = 15, array $headers = [], ?array $post = null): ?array
     {
+        if ($this->HostDown($url)) {
+            return null;
+        }
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
@@ -844,6 +895,7 @@ class WetterPro extends IPSModule
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $err = curl_error($ch);
         curl_close($ch);
+        $this->HostDown($url, $code == 0 ? true : false);
         $safeUrl = preg_replace(['/(appid|apikey|key)=[^&]+/i', '#/forecast/[^/]+/#'], ['$1=***', '/forecast/***/'], $url);
         if ($res === false || $code >= 400) {
             $this->SendDebug('HTTP-Fehler', $code . ' ' . $err . ' ' . $safeUrl, 0);
@@ -1319,7 +1371,7 @@ class WetterPro extends IPSModule
                 $days[$date] = ['date' => $date, 'tmax' => null, 'tmin' => null, 'rain' => 0.0, 'prob' => 0, 'wind' => 0, 'gust' => 0, 'dir' => null, 'uv' => null, 'snow' => null, 'et0' => null, 'sun' => 0.0, 'icon' => 'clear-day', 'ip' => 0, 'cl' => []];
             }
             $x = &$days[$date];
-            if ($w['temperature'] !== null) {
+            if (($w['temperature'] ?? null) !== null) {
                 $x['tmax'] = $x['tmax'] === null ? $w['temperature'] : max($x['tmax'], $w['temperature']);
                 $x['tmin'] = $x['tmin'] === null ? $w['temperature'] : min($x['tmin'], $w['temperature']);
             }
@@ -1900,6 +1952,23 @@ class WetterPro extends IPSModule
 
     private function Refresh(bool $fromStation)
     {
+        // Timer laufen parallel: nur ein Aufbau der Kachel gleichzeitig (Statistik/Verlauf sonst doppelt geschrieben)
+        $lock = 'WPRO_Refresh_' . $this->InstanceID;
+        if (function_exists('IPS_SemaphoreEnter') && !IPS_SemaphoreEnter($lock, 15000)) {
+            $this->SendDebug('Refresh', 'übersprungen – läuft bereits', 0);
+            return;
+        }
+        try {
+            $this->RefreshInner($fromStation);
+        } finally {
+            if (function_exists('IPS_SemaphoreLeave')) {
+                IPS_SemaphoreLeave($lock);
+            }
+        }
+    }
+
+    private function RefreshInner(bool $fromStation)
+    {
         $ll = $this->GetLatLon();
         if ($ll === null) {
             return;
@@ -2027,7 +2096,7 @@ class WetterPro extends IPSModule
         }
         // abgeschlossenen Tag auswerten
         $cl = $stats['closed'] ?? null;
-        if ($cl !== null && isset($log[$cl['date']]) && $this->StationActive()) {
+        if ($cl !== null && isset($log[$cl['date']]) && $this->StationActive() && !in_array($cl['date'], array_column($acc, 0), true)) {
             $f = $log[$cl['date']];
             $acc[] = [$cl['date'], $f['tmax'], round($cl['tmax'], 1), $f['tmin'], round($cl['tmin'], 1), $f['rain'], round($cl['rain'], 1)];
         }
@@ -3766,7 +3835,14 @@ class WetterPro extends IPSModule
         }
         $html .= '</div></div>';
         if ($this->Feat('F_HourlyTable') && $hDay !== '') {
-            $html .= $this->HourlyTable($v['hours'][$hDay], $hDay);
+            $hrs = $v['hours'][$hDay];
+            // spät am Abend: heute nur noch wenige Stunden – mit dem Morgen auffüllen, damit die Tabelle aussagekräftig bleibt
+            $stepH = max(1, min(3, $this->ReadPropertyInteger('HourStep')));
+            $next = date('Y-m-d', strtotime($hDay . ' +1 day'));
+            if ($hDay == date('Y-m-d') && count($hrs) < 8 * $stepH && isset($v['hours'][$next])) {
+                $hrs = array_merge($hrs, array_slice($v['hours'][$next], 0, 8 * $stepH - count($hrs)));
+            }
+            $html .= $this->HourlyTable($hrs, $hDay);
         }
         if ($this->Feat('F_HourlyChart') && count($v['chart']) > 2) {
             $html .= $this->HourlyChart($v['chart']);
@@ -4153,7 +4229,8 @@ class WetterPro extends IPSModule
             return round($v * $k) . 'px';
         };
         $ts0 = strtotime($date);
-        $title = $date == date('Y-m-d') ? 'Heute' : ($date == date('Y-m-d', strtotime('tomorrow')) ? 'Morgen' : $this->WeekdayDe($ts0) . ' ' . date('d.m.', $ts0));
+        $last = end($hrs);
+        $title = $date == date('Y-m-d') ? (($last && date('Y-m-d', $last['ts']) != $date) ? 'Heute &amp; Morgen' : 'Heute') : ($date == date('Y-m-d', strtotime('tomorrow')) ? 'Morgen' : $this->WeekdayDe($ts0) . ' ' . date('d.m.', $ts0));
         $css = '';
         $known = [];
         $cells = '';
@@ -4172,7 +4249,7 @@ class WetterPro extends IPSModule
             }
             $rain = $h['r'] >= 0.05 ? $this->Fmt($h['r'], 1) . ' mm' : '–';
             $cells .= '<div class="hc' . ($h['day'] ? '' : ' nt') . '" title="' . htmlspecialchars($this->CodeText($h['code'])) . ($h['f'] !== null ? ' · gefühlt ' . $this->Fmt($h['f'], 0) . '°' : '') . '">'
-                . '<span class="mut" style="font-size:' . $px(12) . ';font-weight:600">' . ($i == 0 && $date == date('Y-m-d') ? 'Jetzt' : date('H', $h['ts']) . ' Uhr') . '</span>' . $img
+                . '<span class="mut" style="font-size:' . $px(12) . ';font-weight:600">' . ($i == 0 && $date == date('Y-m-d') ? 'Jetzt' : (date('Y-m-d', $h['ts']) != $date && date('G', $h['ts']) < $stepH ? $this->WeekdayDe($h['ts']) . ' ' : '') . date('H', $h['ts']) . ' Uhr') . '</span>' . $img
                 . '<b style="font-size:' . $px(16) . '">' . $this->Fmt($h['t'], 0) . '°</b>'
                 . '<span style="font-size:' . $px(12) . ';color:#5fb0ff;font-weight:600">' . ($h['p'] !== null ? (int) $h['p'] . ' %' : '') . '</span>'
                 . '<span style="font-size:' . $px(11) . ';color:#5fb0ff">' . $rain . '</span>'
@@ -4863,12 +4940,16 @@ class WetterPro extends IPSModule
 
     protected function HttpGetText(string $url, int $timeout = 15): string
     {
+        if ($this->HostDown($url)) {
+            return '';
+        }
         $ch = curl_init($url);
         curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => $timeout, CURLOPT_CONNECTTIMEOUT => 8, CURLOPT_FOLLOWLOCATION => true,
             CURLOPT_ENCODING => '', CURLOPT_USERAGENT => 'IP-Symcon WetterPro/1.1']);
         $res = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
+        $this->HostDown($url, $code == 0 ? true : false);
         if ($res === false || $code >= 400) {
             $this->SendDebug('HTTP-Fehler', $code . ' ' . $url, 0);
             return '';
