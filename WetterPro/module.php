@@ -154,6 +154,8 @@ class WetterPro extends IPSModule
 
         $this->RegisterPropertyString('StationMode', 'variables');
         $this->RegisterPropertyInteger('StaleMinutes', 15);
+        $this->RegisterPropertyInteger('StationWatchMinutes', 30);
+        $this->RegisterPropertyBoolean('StationWatchOnlineMsg', true);
         $this->RegisterPropertyString('WUStationID', '');
         $this->RegisterPropertyString('HookKey', '');
         $this->RegisterPropertyBoolean('HookLocalOnly', true);
@@ -818,6 +820,18 @@ class WetterPro extends IPSModule
             }
             $rawf[(string) $rk] = mb_substr(trim((string) $rv), 0, 64);
         }
+        // Manche Konsolen senden zwischendurch Teilpakete (z. B. ohne Außentemperatur): fehlende Werte aus dem letzten Paket behalten,
+        // damit die Station nicht kurz als „ausgefallen“ gilt
+        $old = json_decode($this->ReadAttributeString('Hook'), true) ?: [];
+        $keep = max(5, $this->ReadPropertyInteger('StationWatchMinutes')) * 60;
+        if (isset($old['ts']) && time() - (int) ($old['tsTemp'] ?? $old['ts']) < $keep) {
+            foreach ($d as $k => $x) {
+                if ($x === null && isset($old[$k])) {
+                    $d[$k] = $old[$k];
+                }
+            }
+        }
+        $d['tsTemp'] = ($d['temp'] !== null && $f('tempf') !== null) ? time() : (int) ($old['tsTemp'] ?? 0);
         $this->WriteAttributeString('HookRaw', json_encode(['ts' => time(), 'f' => $rawf]));
         $this->WriteAttributeString('Hook', json_encode($d));
         $this->SendDebug('WebHook', json_encode($d), 0);
@@ -2058,17 +2072,23 @@ class WetterPro extends IPSModule
             return $w;
         }
         $w['active'] = true;
-        $w['online'] = $station['ts'] > 0 && empty($station['stale']) && $station['temp'] !== null;
-        $w['minutes'] = $station['ts'] > 0 ? intdiv(time() - (int) $station['ts'], 60) : -1;
-        $state = $w['online'] ? 1 : 0;
+        // Prüfzeit: erst wenn so lange nichts kam, gilt die Station als ausgefallen (eigene Einstellung, unabhängig von „Daten veraltet nach“)
+        $limit = max(5, $this->ReadPropertyInteger('StationWatchMinutes')) * 60;
+        $age = $station['ts'] > 0 ? time() - (int) $station['ts'] : PHP_INT_MAX;
+        $w['minutes'] = $station['ts'] > 0 ? intdiv($age, 60) : -1;
         $prev = $this->ReadAttributeInteger('StationState');
+        $w['online'] = $station['ts'] > 0 && $age <= $limit && $station['temp'] !== null;
+        $state = $w['online'] ? 1 : 0;
         if ($prev != $state) {
             $this->WriteAttributeInteger('StationState', $state);
             if ($prev != -1) {
                 $text = $w['online'] ? 'Wetterstation sendet wieder Daten'
                     : 'Wetterstation sendet keine Daten mehr' . ($w['minutes'] > 0 ? ' (seit ' . $w['minutes'] . ' min)' : '');
-                $this->LogMessage($text, $w['online'] ? KL_NOTIFY : KL_WARNING);
-                $this->RunEventScript($w['online'] ? 'STATION_ONLINE' : 'STATION_OFFLINE', ['TEXT' => $text, 'LAST' => $w['last']]);
+                $notify = $w['online'] ? $this->ReadPropertyBoolean('StationWatchOnlineMsg') : true;
+                if ($notify) {
+                    $this->LogMessage($text, $w['online'] ? KL_NOTIFY : KL_WARNING);
+                    $this->RunEventScript($w['online'] ? 'STATION_ONLINE' : 'STATION_OFFLINE', ['TEXT' => $text, 'LAST' => $w['last']]);
+                }
             }
         }
         return $w;

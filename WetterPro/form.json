@@ -2726,9 +2726,31 @@
           ]
         },
         {
-          "type": "CheckBox",
-          "name": "F_StationWatch",
-          "caption": "Ausfallwarnung, wenn die eigene Station keine Daten mehr sendet (Grenze: „Daten veraltet nach“ unter 3)"
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "CheckBox",
+              "name": "F_StationWatch",
+              "caption": "Ausfallwarnung, wenn die eigene Station keine Daten mehr sendet"
+            },
+            {
+              "type": "NumberSpinner",
+              "name": "StationWatchMinutes",
+              "caption": "Prüfzeit: ausgefallen nach",
+              "suffix": "min",
+              "minimum": 5,
+              "maximum": 1440
+            },
+            {
+              "type": "CheckBox",
+              "name": "StationWatchOnlineMsg",
+              "caption": "Meldung „sendet wieder Daten“"
+            }
+          ]
+        },
+        {
+          "type": "Label",
+          "caption": "Prüfzeit mindestens das 2- bis 3-fache des Sendeintervalls der Station wählen (Standard 30 min). Die Meldung bei Ausfall bleibt immer an."
         },
         {
           "type": "Label",
